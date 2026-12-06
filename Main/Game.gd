@@ -21,7 +21,7 @@ const APEX_GRAVITY = 0.55    # ...with lighter gravity
 const FALL_GRAVITY = 1.3     # and falls back faster than it rose
 const HOP_AIR = 0.6          # hop airtime with the curve above (for fair ring layout)
 const TRAIL_LEN = 10
-const LEAP_UPGRADE_WINDOW = 0.18
+const MUSIC_DB = -14.0       # music volume while playing (quieter in menus and when paused)
 const COYOTE_TIME = 0.06
 const HOP_BUFFER_TIME = 0.12
 const FOOT = 5.0             # half width of the player's feet
@@ -63,7 +63,7 @@ class Ring:
 
 	func advance(delta, spinning):
 		t += delta
-		flash = max(0.0, flash - delta * 1.5)
+		flash = max(0.0, flash - delta * 2.5)
 		if spinning:
 			phase = wrapf(phase + cur_spin() * delta, -PI, PI)
 		form = min(1.0, form + delta * 2.5)
@@ -71,6 +71,7 @@ class Ring:
 onready var cam = $Camera
 onready var player = $Player
 onready var sfx = $Sfx
+onready var music = $Music
 
 var font_small
 var state = St.TITLE
@@ -115,6 +116,7 @@ var banner_t = 0.0
 var banner_text = ""
 var cam_kick = Vector2.ZERO
 var waves = []
+var muted = false
 var death_reason = ""
 var over_time = 0.0
 
@@ -337,6 +339,7 @@ func is_solid(r, world_angle):
 # ------------------------------------------------------------------ loop
 
 func _process(delta):
+	update_music(delta)
 	if state == St.PAUSED:
 		return
 	var playing = state == St.PLAYING
@@ -373,6 +376,22 @@ func _process(delta):
 	update_camera(real)
 	update_player_sprite(delta)
 	update()
+
+func update_music(delta):
+	var target_db = MUSIC_DB
+	if state != St.PLAYING:
+		target_db = MUSIC_DB - 8.0
+	music.volume_db = lerp(music.volume_db, target_db, 1.0 - exp(-4.0 * delta))
+	# slow motion bends the music down a little; it springs back with the game speed
+	var target_pitch = lerp(0.75, 1.0, clamp((time_scale - 0.25) / 0.75, 0.0, 1.0))
+	if state == St.OVER:
+		target_pitch = 0.9
+	music.pitch_scale = lerp(music.pitch_scale, target_pitch, 1.0 - exp(-10.0 * delta))
+
+func toggle_mute():
+	muted = not muted
+	AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), muted)
+	save_best()
 
 func update_powers(delta):
 	for k in active.keys():
@@ -624,14 +643,12 @@ func coin_get(pos, sparks_n):
 func check_ring_clear(r):
 	var tally = coin_tally(r)
 	if tally[1] > 0 and tally[0] == tally[1]:
-		r.flash = 1.0
-		hitstop = 0.05
-		screen_flash = 0.08
-		for i in range(24):
-			var a = TAU * i / 24.0
+		r.flash = 0.6
+		for i in range(10):
+			var a = TAU * i / 10.0 + rand_range(-0.2, 0.2)
 			var d = Vector2(cos(a), sin(a))
-			sparks.append({"p": r.center + d * r.radius, "v": d * rand_range(50, 90),
-				"life": rand_range(0.5, 0.8), "col": Color(1, 0.85, 0.3)})
+			sparks.append({"p": r.center + d * r.radius, "v": d * rand_range(20, 40),
+				"life": rand_range(0.3, 0.5), "col": Color(1, 0.85, 0.3)})
 		popup(r.center + Vector2(0, -r.radius - 50), "CLEAR!", Color(1, 0.85, 0.3))
 		sfx.play("clear")
 
@@ -946,7 +963,9 @@ func _unhandled_input(e):
 				touch_leaped = true
 				press_leap()
 		return
-	if e.is_action_pressed("pause"):
+	if e is InputEventKey and e.pressed and not e.echo and e.scancode == KEY_M:
+		toggle_mute()
+	elif e.is_action_pressed("pause"):
 		toggle_pause()
 	elif e.is_action_pressed("hop"):
 		press_hop()
@@ -979,9 +998,10 @@ func press_leap():
 					do_hop()
 			elif p_state == P.GROUND:
 				do_leap()
-			elif p_state == P.AIR and not leaped and hop_time < LEAP_UPGRADE_WINDOW and v > 0:
-				# a swipe that started as a tap: upgrade the hop to a leap
-				v += LEAP_V - HOP_V
+			elif p_state == P.AIR and not leaped:
+				# leap from mid-air: always enough to carry you past the midpoint
+				v = max(v + LEAP_V - HOP_V, LEAP_V * 0.9)
+				cam_kick = Vector2(0, -3)
 				leaped = true
 				trail.clear()
 				hop_buffer = 0.0
@@ -1020,11 +1040,14 @@ func load_best():
 	if cfg.load(SAVE_PATH) == OK:
 		best = int(cfg.get_value("score", "best", 0))
 		best_rings = int(cfg.get_value("score", "best_rings", 0))
+		muted = bool(cfg.get_value("settings", "muted", false))
+		AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), muted)
 
 func save_best():
 	var cfg = ConfigFile.new()
 	cfg.set_value("score", "best", best)
 	cfg.set_value("score", "best_rings", best_rings)
+	cfg.set_value("settings", "muted", muted)
 	cfg.save(SAVE_PATH)
 
 # ------------------------------------------------------------------ drawing
