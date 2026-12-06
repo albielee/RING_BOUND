@@ -59,8 +59,11 @@ class Ring:
 	func cur_spin():
 		return spin + osc_amp * sin(t * osc_freq)
 
+	var flash = 0.0   # gold flash when all its coins are collected
+
 	func advance(delta, spinning):
 		t += delta
+		flash = max(0.0, flash - delta * 1.5)
 		if spinning:
 			phase = wrapf(phase + cur_spin() * delta, -PI, PI)
 		form = min(1.0, form + delta * 2.5)
@@ -102,6 +105,16 @@ var dust_t = 0.0
 var deny_t = 0.0
 var trail = []
 var trail_tick = 0
+# juice
+var coin_combo = 0
+var combo_t = 0.0
+var close_set = {}
+var hitstop = 0.0
+var screen_flash = 0.0
+var banner_t = 0.0
+var banner_text = ""
+var cam_kick = Vector2.ZERO
+var waves = []
 var death_reason = ""
 var over_time = 0.0
 
@@ -146,6 +159,14 @@ func _ready():
 
 func new_world():
 	level = 0
+	coin_combo = 0
+	combo_t = 0.0
+	close_set.clear()
+	hitstop = 0.0
+	screen_flash = 0.0
+	banner_t = 0.0
+	cam_kick = Vector2.ZERO
+	waves.clear()
 	deny_t = 0.0
 	trail.clear()
 	active.clear()
@@ -320,6 +341,14 @@ func _process(delta):
 		return
 	var playing = state == St.PLAYING
 	var real = delta
+	screen_flash = max(0.0, screen_flash - real)
+	banner_t = max(0.0, banner_t - real)
+	if hitstop > 0.0:
+		# freeze the game for a few frames on big moments; camera and drawing go on
+		hitstop -= real
+		update_camera(real)
+		update()
+		return
 	if playing:
 		update_powers(real)
 	var target_scale = SLOW_SCALE if active.has("slow") else 1.0
@@ -421,6 +450,9 @@ func update_timer(delta):
 
 func update_player(delta):
 	hop_buffer = max(0.0, hop_buffer - delta)
+	combo_t = max(0.0, combo_t - delta)
+	if combo_t == 0.0:
+		coin_combo = 0
 	deny_t = max(0.0, deny_t - delta)
 	match p_state:
 		P.GROUND:
@@ -499,7 +531,7 @@ func do_hop():
 	leaped = false
 	squash = -0.25
 	dust_burst(player_pos(), 2)
-	sfx.play("hop")
+	sfx.play_varied("hop")
 
 func do_leap():
 	p_state = P.AIR
@@ -509,6 +541,7 @@ func do_leap():
 	squash = -0.4
 	trail.clear()
 	dust_burst(player_pos(), 5)
+	cam_kick = Vector2(0, -3)
 	sfx.play("leap")
 
 func land():
@@ -517,28 +550,39 @@ func land():
 	v = 0.0
 	coyote = 0.0
 	squash = 0.3
-	sfx.play("land")
+	close_set.clear()
+	sfx.play_varied("land", 0.08)
 	dust_burst(player_pos(), 6 if leaped else 3)
 	if fresh_ring:
 		fresh_ring = false
 		settle = SETTLE_TIME
 		squash = 0.45
 		shake = max(shake, 1.5)
+		cam_kick = Vector2(0, 5)
+		waves.append({"p": player_pos(), "r": 4.0, "life": 1.0, "col": Color(0.6, 0.95, 1.0)})
 	if hop_buffer > 0.0:
 		hop_buffer = 0.0
 		do_hop()
 
 func check_spikes():
-	if cur.broken or h > SPIKE_H or inv_t > 0.0:
+	if cur.broken or inv_t > 0.0 or h > SPIKE_H + 7.0:
 		return
 	var local = TOP - cur.phase
 	var foot = FOOT * 0.8
-	for s in cur.spikes:
+	for i in range(cur.spikes.size()):
+		var s = cur.spikes[i]
 		var d = abs(angdiff(local, s)) * cur.radius
 		if d < SPIKE_HALF + foot:
 			var top = SPIKE_H * clamp(1.0 - max(0.0, d - foot) / SPIKE_HALF, 0.0, 1.0)
+			# near miss: cleared the tip of a spike by a few pixels
+			if p_state == P.AIR and d < foot and h >= top - 1.0 and h < top + 6.0 and not close_set.has(i):
+				close_set[i] = true
+				add_score(10, player_pos() + Vector2(0, -30), Color(1, 1, 1))
+				popup(player_pos() + Vector2(0, -40), "CLOSE!", Color(1, 0.6, 0.7))
+				sfx.play("close")
 			if h < top - 1.0:
 				if shield:
+					hitstop = 0.08
 					use_shield(player_pos())
 					p_state = P.AIR
 					v = max(v, HOP_V * 0.9)
@@ -565,13 +609,37 @@ func check_orbs():
 				o.taken = true
 				collect(r, o, pos)
 
+func coin_get(pos, sparks_n):
+	# coins in quick succession climb in pitch and add a growing bonus
+	coins += 1
+	coin_combo = coin_combo + 1 if combo_t > 0.0 else 1
+	combo_t = 1.6
+	var bonus = 5 * min(coin_combo - 1, 6)
+	add_score(25 + bonus, pos, Color(1, 0.85, 0.3))
+	sfx.play("coin", min(1.0 + 0.07 * (coin_combo - 1), 1.7))
+	burst(pos, Color(1, 0.85, 0.3), sparks_n)
+	if coin_combo >= 3:
+		popup(pos + Vector2(0, -10), "STREAK x%d" % coin_combo, Color(1, 0.95, 0.6))
+
+func check_ring_clear(r):
+	var tally = coin_tally(r)
+	if tally[1] > 0 and tally[0] == tally[1]:
+		r.flash = 1.0
+		hitstop = 0.05
+		screen_flash = 0.08
+		for i in range(24):
+			var a = TAU * i / 24.0
+			var d = Vector2(cos(a), sin(a))
+			sparks.append({"p": r.center + d * r.radius, "v": d * rand_range(50, 90),
+				"life": rand_range(0.5, 0.8), "col": Color(1, 0.85, 0.3)})
+		popup(r.center + Vector2(0, -r.radius - 50), "CLEAR!", Color(1, 0.85, 0.3))
+		sfx.play("clear")
+
 func collect(r, o, pos):
 	match o.kind:
 		"coin":
-			coins += 1
-			add_score(25, pos, Color(1, 0.85, 0.3))
-			sfx.play("coin")
-			burst(pos, Color(1, 0.85, 0.3), 8)
+			coin_get(pos, 8)
+			check_ring_clear(r)
 		"twist":
 			r.spin = -r.spin
 			r.osc_amp = -r.osc_amp
@@ -616,6 +684,8 @@ func transfer():
 		e.p = c - e.p
 	for e in trail:
 		e.p = c - e.p
+	for e in waves:
+		e.p = c - e.p
 	cam.position = c - cam.position
 	flip_from = PI if cur.spin > 0 else -PI
 	cam.rotation = flip_from
@@ -640,6 +710,11 @@ func transfer():
 	death_reason = ""
 	place_next()
 	sfx.play("flip")
+	screen_flash = max(screen_flash, 0.06)
+	if level % 10 == 0:
+		banner_text = "RING %d!" % level
+		banner_t = 2.0
+		sfx.play("fanfare")
 
 func kill():
 	if p_state == P.DEAD:
@@ -649,6 +724,8 @@ func kill():
 	burst(player_pos(), Color(1, 0.35, 0.45), 22)
 	burst(player_pos(), Color(1, 1, 1), 10)
 	shake = 7.0
+	hitstop = 0.12
+	screen_flash = 0.12
 	game_over()
 
 func game_over():
@@ -731,10 +808,11 @@ func update_effects(delta):
 		if e.p.distance_to(target) < 6.0:
 			e.life = 0.0
 			if state == St.PLAYING:
-				coins += 1
-				add_score(25, target + Vector2(0, -14), Color(1, 0.85, 0.3))
-				sfx.play("coin")
-				burst(target, Color(1, 0.85, 0.3), 5)
+				coin_get(target + Vector2(0, -14), 5)
+	for e in waves:
+		e.r += 70.0 * delta
+		e.life -= delta * 2.2
+	waves = filter_alive(waves)
 	flyers = filter_alive(flyers)
 	shards = filter_alive(shards)
 	sparks = filter_alive(sparks)
@@ -760,7 +838,8 @@ func update_camera(delta):
 		var k = 0.5 - 0.5 * cos(flip_t * PI)   # ease in and out
 		cam.rotation = lerp(flip_from, 0.0, k)
 	shake = max(0.0, shake - delta * 14.0)
-	cam.offset = Vector2(rand_range(-1, 1), rand_range(-1, 1)) * shake
+	cam_kick = cam_kick.linear_interpolate(Vector2.ZERO, 1.0 - exp(-12.0 * delta))
+	cam.offset = Vector2(rand_range(-1, 1), rand_range(-1, 1)) * shake + cam_kick
 
 func player_pos():
 	return cur.center + Vector2(0, -(cur.radius + h))
@@ -953,6 +1032,10 @@ func save_best():
 func _draw():
 	draw_ring(nxt, false)
 	draw_ring(cur, true)
+	for e in waves:
+		var wc = e.col
+		wc.a = clamp(e.life, 0, 1) * 0.8
+		draw_arc(e.p, e.r, 0, TAU, 24, wc, 1.0)
 	draw_trail()
 	draw_power_auras()
 	draw_feet()
@@ -1050,6 +1133,8 @@ func draw_ring(r, is_cur):
 	var R = r.radius * (0.4 + 0.6 * ease_k)
 	var c = r.center
 	var col = Color.from_hsv(r.hue, 0.55, 1.0, k)
+	if r.flash > 0.0:
+		col = col.linear_interpolate(Color(1, 0.9, 0.45, k), r.flash)
 	var faint = Color(col.r, col.g, col.b, 0.16 * k)
 	var glow = Color(col.r, col.g, col.b, 0.18 * k)
 

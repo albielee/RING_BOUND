@@ -30,15 +30,23 @@ func _ready():
 	streams["shield_break"] = concat([tone(1200.0, 0.04, "square", 0.2), tone(900.0, 0.04, "square", 0.2), tone(600.0, 0.1, "square", 0.2)])
 	streams["ready"] = concat([tone(1320.0, 0.03, "sine", 0.35), tone(1760.0, 0.06, "sine", 0.35)])
 	streams["deny"] = sweep(180.0, 120.0, 0.09, "square", 0.18)
+	streams["clear"] = concat([tone(784.0, 0.05, "square", 0.2), tone(988.0, 0.05, "square", 0.2), tone(1175.0, 0.05, "square", 0.2), tone(1568.0, 0.16, "square", 0.2)])
+	streams["close"] = concat([tone(1480.0, 0.03, "square", 0.16), tone(1976.0, 0.05, "square", 0.16)])
+	streams["fanfare"] = concat([tone(523.0, 0.08, "square", 0.2), tone(659.0, 0.08, "square", 0.2), tone(784.0, 0.08, "square", 0.2), tone(1047.0, 0.08, "square", 0.2), tone(784.0, 0.06, "square", 0.2), tone(1047.0, 0.24, "square", 0.2)])
 	streams["start"] = concat([tone(523.0, 0.07, "square", 0.2), tone(784.0, 0.1, "square", 0.2)])
 
-func play(name):
+func play(name, pitch = 1.0):
 	if muted or not streams.has(name):
 		return
 	var p = players[next_player]
 	next_player = (next_player + 1) % players.size()
 	p.stream = streams[name]
+	p.pitch_scale = pitch
 	p.play()
+
+func play_varied(name, spread = 0.06):
+	# small random pitch changes stop frequent sounds from feeling repetitive
+	play(name, 1.0 + rand_range(-spread, spread))
 
 # --- synthesis helpers -----------------------------------------------------
 

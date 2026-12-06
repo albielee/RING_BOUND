@@ -46,7 +46,14 @@ left with a bar that drains as they run down.
 Scoring: each ring you leave is worth 50 points, plus up to 100 more for the share
 of its coins you collected. Clear every coin for the full 150 and an "ALL COINS!"
 callout. The counter in the top right shows the current ring's coins. Coins
-(25 each) and orbs score on top of that. Your best score is saved between sessions.
+(25 each) and orbs score on top of that.
+
+Extra rewards:
+* **Coin streaks:** coins grabbed in quick succession play rising notes and
+  give up to 30 bonus points each.
+* **Close calls:** clear a spike's tip by a hair for "CLOSE!" and 10 points.
+* **Ring clear:** grabbing a ring's last coin makes it flash gold with a burst of sparkles.
+* **Milestones:** a banner and fanfare every 10 rings. Your best score is saved between sessions.
 
 Difficulty goes up with every ring: faster spin, more gaps and spikes, shorter
 timers, and (from ring 6) rings whose speed surges and slows. Every ring is

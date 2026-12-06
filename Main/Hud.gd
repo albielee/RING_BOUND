@@ -9,6 +9,9 @@ var f_mid = 2
 var f_big = 3
 var f_title = 4
 var t = 0.0
+var shown_score = 0.0
+var last_score = 0
+var pop = 0.0
 
 func _ready():
 	game = get_node("../..")
@@ -16,6 +19,13 @@ func _ready():
 
 func _process(delta):
 	t += delta
+	if game.score < last_score:
+		shown_score = game.score
+	if game.score > last_score:
+		pop = 0.25
+	last_score = game.score
+	shown_score = min(game.score, shown_score + max(1.0, (game.score - shown_score) * 12.0 * delta))
+	pop = max(0.0, pop - delta)
 	update()
 
 func text_w(text, sc):
@@ -68,6 +78,8 @@ func draw_powers():
 		y += 17.0
 
 func _draw():
+	if game.screen_flash > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, rect_size), Color(1, 1, 1, game.screen_flash * 2.0))
 	var S = game.St
 	var white = Color(1, 1, 1)
 	var soft = Color(0.75, 0.82, 1.0)
@@ -88,7 +100,8 @@ func _draw():
 			var a = 0.55 + 0.45 * sin(t * 4.0)
 			centered(f_mid, by + 86, "TAP TO START", Color(1, 1, 1, a))
 		S.PLAYING, S.PAUSED, S.OVER:
-			draw_text(Vector2(10, 22), str(game.score), white, f_mid)
+			var sc_col = white.linear_interpolate(Color(1, 0.9, 0.4), pop / 0.25)
+			draw_text(Vector2(10, 22 - round(pop * 8.0)), str(int(shown_score)), sc_col, f_mid)
 			var rings = "RING %d" % (game.level + 1)
 			var w = text_w(rings, f_small)
 			draw_text(Vector2(rect_size.x - w - 10, 20), rings, accent, f_small)
@@ -103,6 +116,11 @@ func _draw():
 				var cc = Color(1, 0.85, 0.3) if tally[0] == tally[1] else soft
 				draw_text(Vector2(rect_size.x - text_w(ct, f_small) - 10, 48), ct, cc, f_small)
 			draw_powers()
+			if game.banner_t > 0.0:
+				var bk = game.banner_t
+				var by2 = rect_size.y * 0.3 - round(max(0.0, bk - 1.7) * 60.0)
+				var ba = clamp(bk * 2.0, 0.0, 1.0)
+				shadowed(f_big, by2, game.banner_text, Color(1, 0.85, 0.3, ba))
 			if game.state == S.PLAYING and game.level == 0 and game.ring_time > game.ring_time_max - 3.5:
 				centered(f_small, rect_size.y - 24, "Swipe up / ↑ to leap", Color(1, 1, 1, 0.8))
 			if game.state == S.PAUSED:
