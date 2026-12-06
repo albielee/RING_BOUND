@@ -21,7 +21,6 @@ const APEX_GRAVITY = 0.55    # ...with lighter gravity
 const FALL_GRAVITY = 1.3     # and falls back faster than it rose
 const HOP_AIR = 0.6          # hop airtime with the curve above (for fair ring layout)
 const TRAIL_LEN = 10
-const MUSIC_DB = -14.0       # music volume while playing (quieter in menus and when paused)
 const COYOTE_TIME = 0.06
 const HOP_BUFFER_TIME = 0.12
 const FOOT = 5.0             # half width of the player's feet
@@ -29,6 +28,8 @@ const PLAYER_H = 22.0
 const SPIKE_H = 12.0
 const SPIKE_HALF = 7.0
 const ORB_R = 5.0
+const MINE_R = 4.5           # core radius of a floating spike (its points are drawn longer)
+const MINE_H = 40.0          # floats at hop height, like the high coins
 const TOP = -PI / 2          # world angle of the player on the current ring
 const FLIP_TIME = 0.6
 const SWIPE_DIST = 22.0
@@ -51,6 +52,7 @@ class Ring:
 	var gaps = []     # [local_angle, half_width]
 	var spikes = []   # local angles
 	var orbs = []     # {a, h, kind, taken}
+	var mines = []    # floating spike balls: {a, h, alive}
 	var form = 0.0
 	var broken = false
 	var hue = 0.5
@@ -71,7 +73,6 @@ class Ring:
 onready var cam = $Camera
 onready var player = $Player
 onready var sfx = $Sfx
-onready var music = $Music
 
 var font_small
 var state = St.TITLE
@@ -261,6 +262,20 @@ func make_ring(n, safe_local):
 		occupied.append([a, sh])
 		r.spikes.append(a)
 
+	# floating spikes: you hit them by jumping into them. A hazard you must hop
+	# (gap or ground spike) never has one arriving overhead during that hop.
+	var nm = 0
+	if n >= 3 and randf() < 0.55:
+		nm = 1
+	if n >= 8 and randf() < 0.45:
+		nm += 1
+	for _i in range(nm):
+		var a = find_mine_slot(r, occupied, smax)
+		if a == null:
+			break
+		occupied.append([a, (MINE_R + FOOT) / r.radius + 0.05])
+		r.mines.append({"a": a, "h": MINE_H, "alive": true})
+
 	# coins: some above spikes (hop to grab), some on the ground, some floating
 	for s in r.spikes:
 		if randf() < 0.6:
@@ -273,7 +288,7 @@ func make_ring(n, safe_local):
 		occupied.append([a, 0.1])
 		r.orbs.append({"a": a, "h": 12.0 if randf() < 0.5 else 40.0, "kind": "coin", "taken": false})
 	# power orbs
-	if n >= 3 and randf() < 0.22:
+	if n >= 3 and randf() < 0.22 and r.mines.empty():
 		var a = find_slot(occupied, 0.1, 0.2)
 		if a != null:
 			occupied.append([a, 0.1])
@@ -303,6 +318,35 @@ func pick_power():
 		if roll <= 0.0:
 			return k
 	return "slow"
+
+func find_mine_slot(r, occupied, smax):
+	var half = (MINE_R + FOOT) / r.radius
+	var dir = sign(r.spin)
+	var hazards = []
+	for g in r.gaps:
+		hazards.append([g[0], g[1]])
+	for sp in r.spikes:
+		hazards.append([sp, SPIKE_HALF / r.radius])
+	for _try in range(60):
+		var a = rand_range(-PI, PI)
+		var ok = true
+		for o in occupied:
+			if abs(angdiff(a, o[0])) < o[1] + half + 0.05:
+				ok = false
+				break
+		if ok:
+			for hz in hazards:
+				var d = angdiff(a, hz[0])
+				# features pass under the player in order of decreasing local
+				# angle when spin > 0, so d * dir < 0 means "arrives after"
+				var after = d * dir < 0.0
+				var need = hz[1] + half + smax * (HOP_AIR if after else 0.25)
+				if abs(d) < need:
+					ok = false
+					break
+		if ok:
+			return a
+	return null
 
 func _sort_first(a, b):
 	return a[0] < b[0]
@@ -339,7 +383,6 @@ func is_solid(r, world_angle):
 # ------------------------------------------------------------------ loop
 
 func _process(delta):
-	update_music(delta)
 	if state == St.PAUSED:
 		return
 	var playing = state == St.PLAYING
@@ -376,17 +419,6 @@ func _process(delta):
 	update_camera(real)
 	update_player_sprite(delta)
 	update()
-
-func update_music(delta):
-	var target_db = MUSIC_DB
-	if state != St.PLAYING:
-		target_db = MUSIC_DB - 8.0
-	music.volume_db = lerp(music.volume_db, target_db, 1.0 - exp(-4.0 * delta))
-	# slow motion bends the music down a little; it springs back with the game speed
-	var target_pitch = lerp(0.75, 1.0, clamp((time_scale - 0.25) / 0.75, 0.0, 1.0))
-	if state == St.OVER:
-		target_pitch = 0.9
-	music.pitch_scale = lerp(music.pitch_scale, target_pitch, 1.0 - exp(-10.0 * delta))
 
 func toggle_mute():
 	muted = not muted
@@ -506,6 +538,8 @@ func update_player(delta):
 		P.DEAD:
 			return
 	check_spikes()
+	if p_state != P.DEAD:
+		check_mines()
 	check_orbs()
 
 func gravity_scale(vel):
@@ -609,6 +643,31 @@ func check_spikes():
 					leaped = true
 					return
 				death_reason = "Spiked"
+				kill()
+				return
+
+func check_mines():
+	if inv_t > 0.0:
+		return
+	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	# The ring above spins on its own, so its floating spikes only count while you
+	# leap towards it; a forced hop over a gap can never be killed by one of them.
+	var rings = [cur, nxt] if leaped else [cur]
+	for r in rings:
+		if r.form < 1.0 or r.broken:
+			continue
+		for m in r.mines:
+			if not m.alive:
+				continue
+			var pos = orb_world_pos(r, m)
+			if abs(pos.x - body.x) < MINE_R + 5.0 and abs(pos.y - body.y) < MINE_R + PLAYER_H * 0.5 - 1.0:
+				if shield:
+					m.alive = false
+					burst(pos, Color(1, 0.33, 0.43), 12)
+					hitstop = 0.08
+					use_shield(pos)
+					return
+				death_reason = "Hit a floating spike"
 				kill()
 				return
 
@@ -1200,6 +1259,27 @@ func draw_ring(r, is_cur):
 			c + d * (R + SPIKE_H * ease_k),
 			c + d * (R - 1) - tn * SPIKE_HALF])
 		draw_colored_polygon(pts, spike_col)
+
+	# floating spikes: a red spiky ball with a dark core, slowly turning
+	for m in r.mines:
+		if not m.alive:
+			continue
+		var a = m.a + r.phase
+		var mp = (c + Vector2(cos(a), sin(a)) * (R + m.h * ease_k)).round()
+		var spin_a = r.t * 2.0
+		var outline = PoolVector2Array()
+		var pts = PoolVector2Array()
+		for i in range(16):
+			var spike = i % 2 == 0
+			var aa = spin_a + i * TAU / 16.0
+			var dir = Vector2(cos(aa), sin(aa))
+			outline.append(mp + dir * ((10.5 if spike else 5.5) * ease_k))
+			pts.append(mp + dir * ((9.0 if spike else 4.0) * ease_k))
+		draw_circle(mp, 12.0, Color(1, 0.1, 0.15, 0.14 * k))
+		draw_colored_polygon(outline, Color(0.35, 0.02, 0.06, k))
+		draw_colored_polygon(pts, Color(1, 0.16, 0.2, k))
+		draw_circle(mp, 3.0, Color(0.6, 0.04, 0.1, k))
+		draw_rect(Rect2(mp + Vector2(-2, -3), Vector2(1, 1)), Color(1, 0.8, 0.8, k))
 
 	# orbs
 	var pulse = 1.0 + 0.15 * sin(r.t * 6.0)
