@@ -31,6 +31,10 @@ const ORB_R = 5.0
 const MINE_R = 4.5           # core radius of a floating spike (its points are drawn longer)
 const MINE_H = 40.0          # floats at hop height, like the high coins
 const TOP = -PI / 2          # world angle of the player on the current ring
+const BOTTOM = PI / 2        # world angle of the inside floor under the player
+const CEIL_H = -3.0          # feet height when running on the inside ceiling
+const INSIDE_MAX_V = 480.0   # terminal speed while falling across the inside
+const FLIP_PUSH = 90.0       # push away from the surface when you flip gravity
 const FLIP_TIME = 0.6
 const SWIPE_DIST = 22.0
 const SAVE_PATH = "user://ringbound.cfg"
@@ -51,6 +55,7 @@ class Ring:
 	var t = 0.0
 	var gaps = []     # [local_angle, half_width]
 	var spikes = []   # local angles
+	var ispikes = []  # spikes on the inside of the ring, pointing to the centre
 	var orbs = []     # {a, h, kind, taken}
 	var mines = []    # floating spike balls: {a, h, alive}
 	var form = 0.0
@@ -99,6 +104,9 @@ var v = 0.0
 var coyote = 0.0
 var hop_time = 0.0
 var leaped = false
+var inside = false      # running inside the current ring (fell through a gap)
+var gdir = 1            # gravity: 1 pulls down the screen, -1 pulls up (flipped)
+var inside_hints = 0
 var hop_buffer = 0.0
 var squash = 0.0
 var anim_t = 0.0
@@ -202,6 +210,9 @@ func new_world():
 	h = 0.0
 	v = 0.0
 	leaped = false
+	inside = false
+	gdir = 1
+	inside_hints = 0
 	hop_buffer = 0.0
 	player.visible = true
 	player.modulate = Color(1, 1, 1, 1)
@@ -396,6 +407,22 @@ func make_ring(n, safe_local):
 		r.gaps.append([a, hw])
 	r.gaps.sort_custom(self, "_sort_first")
 
+	# Falling in through a gap always lands you on the same stretch of the inside
+	# floor (half a turn round, minus how far the ring spins during the fall).
+	# Keep that stretch clear, so dropping in is never an instant death.
+	var t_fall = inside_fall_time(r.radius)
+	for g in r.gaps.duplicate():
+		var land = wrapf(g[0] + PI - r.spin * t_fall, -PI, PI)
+		var zone = g[1] + foot_ang + abs(r.osc_amp) * t_fall + 0.12
+		var clash = false
+		for g2 in r.gaps:
+			if abs(angdiff(land, g2[0])) < zone + g2[1]:
+				clash = true
+		if clash:
+			r.gaps.erase(g)
+		else:
+			occupied.append([land, zone])
+
 	# spikes
 	var ns = int(clamp(n / 2 + (1 if n < 2 else 0), 0, 5))
 	var sh = SPIKE_HALF / r.radius
@@ -405,6 +432,17 @@ func make_ring(n, safe_local):
 			break
 		occupied.append([a, sh])
 		r.spikes.append(a)
+
+	# inside spikes: you meet them on the inside floor and hanging from the inside
+	# ceiling. They share the spacing rules with gaps, so every stretch inside
+	# can be hopped too.
+	var nis = 0 if n < 2 else int(clamp(1 + (n - 2) / 4, 1, 3))
+	for _i in range(nis):
+		var a = find_slot(occupied, sh, spacing)
+		if a == null:
+			break
+		occupied.append([a, sh])
+		r.ispikes.append(a)
 
 	# floating spikes: you hit them by jumping into them. A hazard you must hop
 	# (gap or ground spike) never has one arriving overhead during that hop.
@@ -431,6 +469,19 @@ func make_ring(n, safe_local):
 			break
 		occupied.append([a, 0.1])
 		r.orbs.append({"a": a, "h": 12.0 if randf() < 0.5 else 40.0, "kind": "coin", "taken": false})
+	# inside coins: a bonus for whoever drops in (they don't count towards the
+	# ring's coin share, so skipping the inside never costs you)
+	for sp in r.ispikes:
+		if randf() < 0.7:
+			r.orbs.append({"a": sp, "h": -40.0, "kind": "coin", "taken": false})
+	for _i in range(2 + randi() % 2):
+		var a = rand_range(-PI, PI)
+		var clash = false
+		for sp in r.ispikes:
+			if abs(angdiff(a, sp)) < 0.3:
+				clash = true
+		if not clash:
+			r.orbs.append({"a": a, "h": -12.0 if randf() < 0.5 else -40.0, "kind": "coin", "taken": false})
 	# power orbs
 	if n >= 3 and randf() < 0.22 and r.mines.empty():
 		var a = find_slot(occupied, 0.1, 0.2)
@@ -449,6 +500,19 @@ func make_ring(n, safe_local):
 			var kind = pick_power()
 			r.orbs.append({"a": a, "h": 12.0 if randf() < 0.35 else 40.0, "kind": kind, "taken": false})
 	return r
+
+func inside_fall_time(radius):
+	# time to drop from the top of the ring to the inside floor
+	var hh = 0.0
+	var vv = -20.0
+	var t = 0.0
+	var dt = 1.0 / 120.0
+	while hh > -2.0 * radius + 3.0:
+		vv -= GRAVITY * gravity_scale(vv) * dt
+		vv = max(vv, -INSIDE_MAX_V)
+		hh += vv * dt
+		t += dt
+	return t
 
 func pick_power():
 	# shields are the rarest; float is a little rarer than the rest
@@ -510,12 +574,12 @@ func find_slot(occupied, half, spacing):
 static func angdiff(a, b):
 	return wrapf(a - b, -PI, PI)
 
-func is_solid(r, world_angle):
+func is_solid(r, world_angle, use_float = true):
 	if r.broken:
 		return false
 	if r.form < 1.0 and r != cur:
 		return true
-	if r == cur and active.has("float"):
+	if r == cur and use_float and active.has("float"):
 		return true
 	var local = world_angle - r.phase
 	var foot_ang = FOOT / r.radius
@@ -591,7 +655,7 @@ func coin_tally(r):
 	var got = 0
 	var total = 0
 	for o in r.orbs:
-		if o.kind == "coin":
+		if o.kind == "coin" and o.h >= 0.0:
 			total += 1
 			if o.taken:
 				got += 1
@@ -649,11 +713,14 @@ func update_player(delta):
 	if combo_t == 0.0:
 		coin_combo = 0
 	deny_t = max(0.0, deny_t - delta)
+	if cur.broken and inside and (p_state == P.GROUND or p_state == P.AIR):
+		start_fall()
 	match p_state:
 		P.GROUND:
-			h = 0.0
+			h = surface_h()
 			v = 0.0
-			if is_solid(cur, TOP):
+			# float bridges hold you up, but never block the way out through the ceiling
+			if is_solid(cur, surface_angle(), not on_ceiling()):
 				coyote = 0.0
 				if hop_buffer > 0.0:
 					hop_buffer = 0.0
@@ -661,21 +728,45 @@ func update_player(delta):
 			else:
 				coyote += delta
 				if coyote > COYOTE_TIME:
-					start_fall()
+					drop()
 		P.AIR:
 			hop_time += delta
-			v -= GRAVITY * gravity_scale(v) * delta
+			var h0 = h
+			v -= gdir * GRAVITY * gravity_scale(v * gdir) * delta
+			if inside:
+				v = clamp(v, -INSIDE_MAX_V, INSIDE_MAX_V)
 			h += v * delta
-			# Only while moving away from this ring: straight after a transfer the
-			# player is falling towards the new ring, and the new gap can be
-			# shorter than the old one, which used to trigger a second transfer.
-			if v > 0.0 and h > gap_dist * 0.5:
-				transfer()
-			elif h <= 0.0 and v < 0.0:
-				if is_solid(cur, TOP):
-					land()
-				else:
-					start_fall()
+			if not inside:
+				# Only while moving away from this ring: straight after a transfer the
+				# player is falling towards the new ring, and the new gap can be
+				# shorter than the old one, which used to trigger a second transfer.
+				if v > 0.0 and h > gap_dist * 0.5:
+					transfer()
+				elif gdir == 1 and h <= 0.0 and v < 0.0 and h0 > 0.0:
+					if is_solid(cur, TOP):
+						land()
+					elif cur.broken:
+						start_fall()
+					else:
+						fall_in()
+			else:
+				var fl = floor_h()
+				if v < 0.0 and h <= fl and h0 > fl:
+					if not is_solid(cur, BOTTOM):
+						start_fall()
+					elif gdir == 1:
+						land()
+					else:
+						h = fl
+						v = -v * 0.3
+				elif v > 0.0 and h >= CEIL_H and h0 < CEIL_H:
+					if not is_solid(cur, TOP, false):
+						exit_up()
+					elif gdir == -1:
+						land()
+					else:
+						h = CEIL_H
+						v = -v * 0.3
 		P.FALLING:
 			fall_step(delta)
 			return
@@ -686,6 +777,71 @@ func update_player(delta):
 		check_mines()
 	check_orbs()
 
+func floor_h():
+	return -2.0 * cur.radius + 3.0
+
+func on_ceiling():
+	return inside and gdir == -1
+
+func surface_h():
+	if not inside:
+		return 0.0
+	return floor_h() if gdir == 1 else CEIL_H
+
+func surface_angle():
+	return BOTTOM if inside and gdir == 1 else TOP
+
+func body_pos():
+	return player_pos() + Vector2(0, -PLAYER_H * 0.5 * gdir)
+
+func drop():
+	# the surface under your feet has gone (a gap, or the ring crumbled)
+	if cur.broken:
+		start_fall()
+	elif not inside:
+		fall_in()
+		p_state = P.AIR
+		v = -20.0
+		hop_time = 1.0
+	elif gdir == 1:
+		start_fall()
+	else:
+		exit_up()
+		p_state = P.AIR
+		v = 30.0
+		hop_time = 1.0
+
+func fall_in():
+	inside = true
+	leaped = false
+	close_set.clear()
+	sfx.play("hop", 0.6)
+	if inside_hints < 2:
+		inside_hints += 1
+		popup(player_pos() + Vector2(0, -30), "INSIDE! SWIPE UP TO FLIP", Color(0.75, 0.85, 1))
+
+func exit_up():
+	# falling "up" out through a gap in the ceiling: on to the next ring
+	inside = false
+	leaped = true
+	trail.clear()
+	sfx.play("leap")
+
+func flip_gravity():
+	gdir = -gdir
+	if p_state == P.GROUND:
+		p_state = P.AIR
+		hop_time = 1.0
+		v = -gdir * FLIP_PUSH
+	else:
+		v *= 0.5
+	hop_buffer = 0.0
+	leaped = true
+	squash = -0.3
+	close_set.clear()
+	sfx.play("twist")
+	burst(body_pos(), Color(0.75, 0.85, 1), 8)
+
 func gravity_scale(vel):
 	if abs(vel) < APEX_BAND:
 		return APEX_GRAVITY
@@ -695,8 +851,9 @@ func fall_step(delta):
 	v -= GRAVITY * 0.6 * delta
 	h += v * delta
 	player.rotation += delta * 6.0
-	if h < -cur.radius * 0.85:
-		h = -cur.radius * 0.85
+	var limit = floor_h() - 60.0 if inside else -cur.radius * 0.85
+	if h < limit:
+		h = limit
 		if p_state != P.DEAD:
 			player.visible = false
 			burst(player_pos(), Color(1, 1, 1), 14)
@@ -709,21 +866,23 @@ func start_fall():
 		if inv_t <= 0.0:
 			use_shield(player_pos())
 		p_state = P.AIR
-		h = 0.01
+		gdir = 1
+		h = (floor_h() if inside else 0.0) + 0.01
 		v = HOP_V * 1.05
 		hop_time = 1.0
 		leaped = true
 		squash = -0.3
 		return
 	p_state = P.FALLING
+	gdir = 1
 	v = min(v, 0.0)
 	if death_reason == "":
-		death_reason = "Fell through a gap"
+		death_reason = "Fell out of the ring" if inside else "Fell through a gap"
 	sfx.play("fall")
 
 func do_hop():
 	p_state = P.AIR
-	v = HOP_V
+	v = HOP_V * gdir
 	hop_time = 0.0
 	leaped = false
 	squash = -0.25
@@ -743,7 +902,7 @@ func do_leap():
 
 func land():
 	p_state = P.GROUND
-	h = 0.0
+	h = surface_h()
 	v = 0.0
 	coyote = 0.0
 	squash = 0.3
@@ -762,27 +921,41 @@ func land():
 		do_hop()
 
 func check_spikes():
-	if cur.broken or inv_t > 0.0 or h > SPIKE_H + 7.0:
+	if cur.broken or inv_t > 0.0:
 		return
-	var local = TOP - cur.phase
+	if not inside:
+		if gdir == 1:
+			spike_set(cur.spikes, TOP, h, 1.0, "o")
+	else:
+		spike_set(cur.ispikes, BOTTOM, h - floor_h(), 1.0, "f")
+		if p_state != P.DEAD:
+			spike_set(cur.ispikes, TOP, CEIL_H - h, -1.0, "c")
+
+func spike_set(list, angle, hh, away, key):
+	# hh: feet distance from the surface the spikes stand on; away: which way
+	# along h is "away from that surface" (for the shield bounce)
+	if hh > SPIKE_H + 7.0 or p_state == P.DEAD:
+		return
+	var local = angle - cur.phase
 	var foot = FOOT * 0.8
-	for i in range(cur.spikes.size()):
-		var s = cur.spikes[i]
+	for i in range(list.size()):
+		var s = list[i]
 		var d = abs(angdiff(local, s)) * cur.radius
 		if d < SPIKE_HALF + foot:
 			var top = SPIKE_H * clamp(1.0 - max(0.0, d - foot) / SPIKE_HALF, 0.0, 1.0)
 			# near miss: cleared the tip of a spike by a few pixels
-			if p_state == P.AIR and d < foot and h >= top - 1.0 and h < top + 6.0 and not close_set.has(i):
-				close_set[i] = true
-				add_score(10, player_pos() + Vector2(0, -30), Color(1, 1, 1))
-				popup(player_pos() + Vector2(0, -40), "CLOSE!", Color(1, 0.6, 0.7))
+			var ck = key + str(i)
+			if p_state == P.AIR and d < foot and hh >= top - 1.0 and hh < top + 6.0 and not close_set.has(ck):
+				close_set[ck] = true
+				add_score(10, body_pos() + Vector2(0, -20), Color(1, 1, 1))
+				popup(body_pos() + Vector2(0, -30), "CLOSE!", Color(1, 0.6, 0.7))
 				sfx.play("close")
-			if h < top - 1.0:
+			if hh < top - 1.0:
 				if shield:
 					hitstop = 0.08
 					use_shield(player_pos())
 					p_state = P.AIR
-					v = max(v, HOP_V * 0.9)
+					v = away * HOP_V * 0.9
 					hop_time = 1.0
 					leaped = true
 					return
@@ -793,7 +966,7 @@ func check_spikes():
 func check_mines():
 	if inv_t > 0.0:
 		return
-	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	var body = body_pos()
 	# floating spikes on the ring you're on and on the ring above both count
 	for r in [cur, nxt]:
 		if r.form < 1.0 or r.broken:
@@ -816,7 +989,7 @@ func check_mines():
 func check_orbs():
 	# Pickups are collected by touching the runner's body, on the ring you are
 	# on and on the ring above, so a hop can grab ones hanging from overhead.
-	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	var body = body_pos()
 	for r in [cur, nxt]:
 		if r.form < 1.0:
 			continue
@@ -890,6 +1063,8 @@ func transfer():
 	old.phase = wrapf(old.phase + PI, -PI, PI)
 	h = gap_dist - h
 	v = -v
+	gdir = 1
+	inside = false
 	for e in shards:
 		e.p = c - e.p
 		e.v = -e.v
@@ -998,8 +1173,8 @@ func shatter(r):
 func dust_burst(pos, n):
 	for i in range(n):
 		var side = -1.0 if i % 2 == 0 else 1.0
-		sparks.append({"p": pos + Vector2(side * rand_range(2, 6), -1),
-			"v": Vector2(side * rand_range(25, 60), rand_range(-25, -8)),
+		sparks.append({"p": pos + Vector2(side * rand_range(2, 6), -gdir),
+			"v": Vector2(side * rand_range(25, 60), rand_range(-25, -8) * gdir),
 			"life": rand_range(0.25, 0.45), "col": Color(0.75, 0.8, 1.0, 0.6), "r": rand_range(1.2, 2.2)})
 
 func burst(pos, col, n):
@@ -1052,7 +1227,9 @@ func cam_target():
 
 func update_camera(delta):
 	var target = cam_target()
-	if p_state == P.AIR:
+	if inside:
+		target.y -= h * 0.35    # follow the runner down into the ring
+	elif p_state == P.AIR:
 		target.y -= h * 0.3     # drift with the jump so it feels connected
 	cam.position = cam.position.linear_interpolate(target, 1.0 - exp(-6.0 * delta))
 	if flip_t < 1.0:
@@ -1073,6 +1250,8 @@ func update_player_sprite(delta):
 	var eff_spin = abs(cur.cur_spin())
 	var running = p_state == P.GROUND and state == St.PLAYING and eff_spin > 0.15
 	var facing = -1.0 if cur.cur_spin() > 0 else 1.0
+	if inside and gdir == 1:
+		facing = -facing   # the inside floor moves the other way
 	player.flip_h = facing < 0
 	squash = lerp(squash, 0.0, 1.0 - exp(-12.0 * delta))
 
@@ -1088,8 +1267,8 @@ func update_player_sprite(delta):
 		dust_t -= delta
 		if dust_t <= 0.0:
 			dust_t = rand_range(0.08, 0.16)
-			sparks.append({"p": feet_pos + Vector2(-facing * 4.0, -1.0),
-				"v": Vector2(-facing * rand_range(20, 45), rand_range(-18, -6)),
+			sparks.append({"p": feet_pos + Vector2(-facing * 4.0, -1.0 * gdir),
+				"v": Vector2(-facing * rand_range(20, 45), rand_range(-18, -6) * gdir),
 				"life": rand_range(0.25, 0.4), "col": Color(0.75, 0.8, 1.0, 0.6), "r": rand_range(1.0, 2.0)})
 	elif p_state == P.GROUND:
 		anim_t += delta * 6.0
@@ -1097,7 +1276,7 @@ func update_player_sprite(delta):
 		step_squash = sin(OS.get_ticks_msec() * 0.004) * 0.03   # idle breathing
 	elif p_state == P.AIR:
 		anim_t += delta * 10.0
-		step_squash = -clamp(v / 900.0, -0.12, 0.22)            # stretch up, squash down
+		step_squash = -clamp(v * gdir / 900.0, -0.12, 0.22)            # stretch up, squash down
 	player.frame = int(anim_t) % 8
 
 	# blinking (second row of the sheet)
@@ -1122,7 +1301,7 @@ func update_player_sprite(delta):
 	var base = 1.0
 	var sq = squash + step_squash
 	sq *= 0.6   # keep pixel distortion modest
-	player.scale = Vector2(base * (1.0 + sq * 0.6), base * (1.0 - sq))
+	player.scale = Vector2(base * (1.0 + sq * 0.6), base * (1.0 - sq) * gdir)
 	if p_state == P.FALLING:
 		player.modulate.a = clamp(1.0 + h / cur.radius, 0.2, 1.0)
 		player.position = feet_pos
@@ -1133,7 +1312,7 @@ func update_player_sprite(delta):
 		player.modulate.b = 1.0 - 0.6 * red
 		# no rotation: a rotated pixel sprite smears its pixels; snap to whole pixels
 		player.rotation = 0.0
-		player.position = (feet_pos + Vector2(0, -bob)).round()
+		player.position = (feet_pos + Vector2(0, -bob * gdir)).round()
 
 func draw_feet():
 	if not player.visible or p_state == P.FALLING or p_state == P.DEAD:
@@ -1148,6 +1327,7 @@ func draw_feet():
 			off = Vector2(cos(ph) * 4.5 * facing, -max(0.0, sin(ph)) * 3.0 - 1.0)
 		elif p_state == P.AIR:
 			off = Vector2((-2.0 + 4.0 * i) * 0.8, -2.0 + (2.0 if v < 0 else 0.0))
+		off.y *= gdir
 		var p = (base + off).round()
 		draw_rect(Rect2(p + Vector2(-2, -1), Vector2(5, 3)), Color(0.086, 0.094, 0.19))
 		draw_rect(Rect2(p + Vector2(-1, 0), Vector2(3, 1)), Color(0.86, 0.89, 1.0))
@@ -1196,7 +1376,11 @@ func press_hop():
 func press_leap():
 	match state:
 		St.PLAYING:
-			if settle > 0.0:
+			if inside and (p_state == P.GROUND or p_state == P.AIR):
+				flip_gravity()
+			elif gdir == -1:
+				pass   # on the way out of a ring: nothing to do
+			elif settle > 0.0:
 				# not charged yet: hop instead, and show it
 				deny()
 				if p_state == P.GROUND:
@@ -1363,6 +1547,12 @@ func draw_ring(r, is_cur):
 	var col = Color.from_hsv(r.hue, 0.55, 1.0, k)
 	if r.flash > 0.0:
 		col = col.linear_interpolate(Color(1, 0.9, 0.45, k), r.flash)
+	# running out of time: the current ring turns red and flickers
+	if is_cur and state == St.PLAYING and ring_time < 2.0:
+		var warn = 1.0 - ring_time / 2.0
+		col = col.linear_interpolate(Color(1, 0.3, 0.35, k), warn)
+		if int(ring_time * 6.0) % 2 == 0:
+			col = col.linear_interpolate(Color(1, 1, 1, k), 0.5)
 	var faint = Color(col.r, col.g, col.b, 0.16 * k)
 	var glow = Color(col.r, col.g, col.b, 0.18 * k)
 
@@ -1371,7 +1561,7 @@ func draw_ring(r, is_cur):
 	for i in range(3):
 		var a = r.phase + i * TAU / 3.0
 		var d = Vector2(cos(a), sin(a))
-		draw_line(c + d * 7.0, c + d * (R - 12.0), faint, 2.0)
+		draw_line(c + d * 7.0, c + d * (R * 0.45), faint, 2.0)
 
 	# solid arcs between gaps
 	if r.gaps.empty():
@@ -1404,6 +1594,15 @@ func draw_ring(r, is_cur):
 			c + d * (R - 1) + tn * SPIKE_HALF,
 			c + d * (R + SPIKE_H * ease_k),
 			c + d * (R - 1) - tn * SPIKE_HALF])
+		draw_colored_polygon(pts, spike_col)
+	for s in r.ispikes:
+		var a = s + r.phase
+		var d = Vector2(cos(a), sin(a))
+		var tn = Vector2(-d.y, d.x)
+		var pts = PoolVector2Array([
+			c + d * (R + 1) + tn * SPIKE_HALF,
+			c + d * (R - SPIKE_H * ease_k),
+			c + d * (R + 1) - tn * SPIKE_HALF])
 		draw_colored_polygon(pts, spike_col)
 
 	# floating spikes: a red spiky ball with a dark core, slowly turning
@@ -1452,12 +1651,3 @@ func draw_ring(r, is_cur):
 			_:
 				draw_power_icon(o.kind, p, k, r.t)
 
-	# countdown arc on the current ring (fixed to the screen, like a clock)
-	if is_cur and state != St.TITLE:
-		var frac = clamp(ring_time / ring_time_max, 0.0, 1.0)
-		var tc = Color(1, 0.3, 0.35).linear_interpolate(Color(col.r, col.g, col.b), clamp(frac * 2.0, 0, 1))
-		if ring_time < 2.0 and int(ring_time * 6.0) % 2 == 0:
-			tc = Color(1, 1, 1)
-		tc.a = 0.85
-		if frac > 0.0:
-			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0)

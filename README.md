@@ -11,11 +11,20 @@ you can climb.
 | Action | Touch | Keyboard | Gamepad |
 | --- | --- | --- | --- |
 | Hop (clear gaps and spikes) | Tap | Space / Z | A |
-| Leap to the next ring (also works mid-air, once per jump) | Swipe up | Up / W / X | B |
+| Leap to the next ring (also works mid-air, once per jump). Inside a ring: flip gravity | Swipe up | Up / W / X | B |
 | Pause | | Esc / P | Start |
 | Mute sound | | M | |
 
-* **Gaps:** if one passes under you while you are on the ground, you fall into the ring.
+* **Gaps:** if one passes under you while you are on top, you drop inside the ring.
+* **Inside the ring:** you land on the inside floor and keep running. Swipe up to
+  flip gravity and run on the inside ceiling (swipe again to flip back). When a gap
+  passes over you on the ceiling, you fall "up" out through it to the next ring, and
+  that switches rings just like a leap. Hop on the ceiling to skip a gap if the
+  landing above doesn't look safe.
+  * The inside has its own spikes, on the floor and hanging from the ceiling, and
+    its own coins. Inside coins are a bonus and don't count towards the ring's coin share.
+  * If a gap passes under you on the inside floor, you fall out of the ring and you're out.
+  * Dropping in always lands you on clear floor.
 * **Spikes:** touch one and you're out.
 * **Floating spikes** (red, spiky balls) hover at coin height, both above your
   ring and hanging down from the ring above. Hop or leap into one and you're out.
@@ -24,8 +33,8 @@ you can climb.
 * **Bonus rings** (gold): every 10 to 15 rings, a single slow gold ring turns up
   with no hazards at all, just a wave of 16 coins to sweep up. It gives you 2
   extra seconds.
-* **Timer:** the arc inside your ring is its countdown. When it runs out the ring
-  crumbles, so leap before that happens.
+* **Timer:** the countdown is in the top right. In its last two seconds the ring
+  turns red and flickers. When it runs out the ring crumbles, so get off before then.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.
 * **Landing slow-mo:** every time you land on a new ring (and at the start), the
   world drops into slow motion for a moment, then speeds back up to full speed
