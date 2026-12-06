@@ -214,7 +214,7 @@ func new_world():
 func place_next():
 	var n = level + 1
 	if bonus_left == 0 and n >= next_bonus:
-		bonus_left = 2 + randi() % 2
+		bonus_left = 1
 		next_bonus = n + bonus_left + 9 + randi() % 6
 	if bonus_left > 0:
 		bonus_left -= 1
@@ -930,7 +930,7 @@ func transfer():
 	sfx.play("flip")
 	screen_flash = max(screen_flash, 0.06)
 	if cur.bonus and not old.bonus:
-		banner_text = "BONUS RINGS!"
+		banner_text = "BONUS RING!"
 		banner_t = 2.0
 		sfx.play("fanfare")
 	elif level % 10 == 0:

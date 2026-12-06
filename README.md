@@ -21,9 +21,9 @@ you can climb.
   ring and hanging down from the ring above. Hop or leap into one and you're out.
   The game checks every gap and spike you have to hop over: there is always a
   window of at least a tenth of a second to time the hop so it misses them.
-* **Bonus rings** (gold): every 10 to 15 rings, a run of two or three slow gold
-  rings turns up with no hazards at all, just a wave of 16 coins to sweep up.
-  They give you 2 extra seconds.
+* **Bonus rings** (gold): every 10 to 15 rings, a single slow gold ring turns up
+  with no hazards at all, just a wave of 16 coins to sweep up. It gives you 2
+  extra seconds.
 * **Timer:** the arc inside your ring is its countdown. When it runs out the ring
   crumbles, so leap before that happens.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.
