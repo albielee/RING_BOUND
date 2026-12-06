@@ -43,7 +43,7 @@ func dim():
 func draw_powers():
 	# slow-motion tint around the screen edges
 	if game.time_scale < 0.95:
-		var k = (1.0 - game.time_scale) / (1.0 - game.SLOW_SCALE)
+		var k = min(1.0, (1.0 - game.time_scale) / (1.0 - game.SLOW_SCALE))
 		var c = Color(0.35, 0.6, 1.0, 0.10 * k)
 		draw_rect(Rect2(Vector2.ZERO, rect_size), Color(0.3, 0.5, 1.0, 0.05 * k))
 		for i in range(4):

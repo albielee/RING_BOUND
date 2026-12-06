@@ -10,9 +10,11 @@ extends Node2D
 
 const GRAVITY = 1100.0
 const HOP_V = 285.0          # apex ~37px: never enough to reach the next ring
-const SETTLE_TIME = 1.2      # after landing on a new ring: it holds still, the countdown
-                             # waits and leaping is locked, all ending at the same moment
-const SPIN_RAMP_TIME = 0.4   # then the spin eases back up to full speed
+const SETTLE_TIME = 1.0      # after landing on a new ring the world drops into slow motion and
+                             # speeds back up over this many (real) seconds; leaping unlocks
+                             # when full speed returns
+const SETTLE_MIN_SCALE = 0.25  # how slow it gets right after landing
+const SETTLE_HOLD = 0.25     # fraction of SETTLE_TIME spent at the slowest before speeding up
 const LEAP_V = 400.0         # apex well past the midpoint between rings
 const APEX_BAND = 80.0       # below this vertical speed the jump "hangs"...
 const APEX_GRAVITY = 0.55    # ...with lighter gravity
@@ -53,7 +55,6 @@ class Ring:
 	var broken = false
 	var hue = 0.5
 	var level = 0
-	var spin_scale = 1.0
 
 	func cur_spin():
 		return spin + osc_amp * sin(t * osc_freq)
@@ -61,7 +62,7 @@ class Ring:
 	func advance(delta, spinning):
 		t += delta
 		if spinning:
-			phase = wrapf(phase + cur_spin() * spin_scale * delta, -PI, PI)
+			phase = wrapf(phase + cur_spin() * delta, -PI, PI)
 		form = min(1.0, form + delta * 2.5)
 
 onready var cam = $Camera
@@ -82,8 +83,7 @@ var new_best = false
 var ring_time = 0.0
 var ring_time_max = 1.0
 var tick_acc = 0.0
-var grace = 0.0
-var ramp = 1.0
+var settle = 0.0
 var fresh_ring = false
 
 # player
@@ -99,7 +99,6 @@ var anim_t = 0.0
 var run_phase = 0.0
 var blink_t = 2.0
 var dust_t = 0.0
-var ready_flash = 0.0
 var deny_t = 0.0
 var trail = []
 var trail_tick = 0
@@ -133,6 +132,7 @@ var active = {}
 var shield = false
 var inv_t = 0.0
 var time_scale = 1.0
+var power_scale = 1.0
 var flyers = []
 
 func _ready():
@@ -148,16 +148,15 @@ func _ready():
 
 func new_world():
 	level = 0
-	ready_flash = 0.0
 	deny_t = 0.0
 	trail.clear()
 	active.clear()
 	shield = false
 	inv_t = 0.0
 	time_scale = 1.0
+	power_scale = 1.0
 	flyers.clear()
-	grace = 0.0
-	ramp = 1.0
+	settle = 0.0
 	fresh_ring = false
 	score = 0
 	coins = 0
@@ -326,10 +325,14 @@ func _process(delta):
 	if playing:
 		update_powers(real)
 	var target_scale = SLOW_SCALE if active.has("slow") else 1.0
-	time_scale = lerp(time_scale, target_scale, 1.0 - exp(-10.0 * real))
+	power_scale = lerp(power_scale, target_scale, 1.0 - exp(-10.0 * real))
+	time_scale = power_scale
+	if playing and settle > 0.0:
+		settle = max(0.0, settle - real)
+		time_scale = min(time_scale, settle_scale())
+		if settle == 0.0:
+			sfx.play("ready")
 	delta *= time_scale
-	if playing:
-		update_grace(delta)
 	cur.advance(delta, playing or state == St.OVER)
 	nxt.advance(delta, true)
 	if playing:
@@ -383,24 +386,16 @@ func use_shield(pos):
 	popup(pos + Vector2(0, -16), "SAVED!", POWERS["shield"].col)
 	sfx.play("shield_break")
 
-func update_grace(delta):
-	if grace > 0.0:
-		grace = max(0.0, grace - delta)
-		cur.spin_scale = 0.0
-		if grace == 0.0:
-			ramp = 0.0
-			ready_flash = 0.45
-			sfx.play("ready")
-	elif ramp < 1.0:
-		ramp = min(1.0, ramp + delta / SPIN_RAMP_TIME)
-		cur.spin_scale = ramp * ramp * (3.0 - 2.0 * ramp)
-	else:
-		cur.spin_scale = 1.0
+func settle_scale():
+	# slowest straight after landing, then eases back up to full speed
+	var t = 1.0 - settle / SETTLE_TIME
+	if t < SETTLE_HOLD:
+		return SETTLE_MIN_SCALE
+	var k = (t - SETTLE_HOLD) / (1.0 - SETTLE_HOLD)
+	return lerp(SETTLE_MIN_SCALE, 1.0, k * k * (3.0 - 2.0 * k))
 
 func update_timer(delta):
 	if cur.broken:
-		return
-	if grace > 0.0:
 		return
 	ring_time -= delta
 	if ring_time < 2.0:
@@ -418,7 +413,6 @@ func update_timer(delta):
 func update_player(delta):
 	hop_buffer = max(0.0, hop_buffer - delta)
 	deny_t = max(0.0, deny_t - delta)
-	ready_flash = max(0.0, ready_flash - delta)
 	match p_state:
 		P.GROUND:
 			h = 0.0
@@ -518,8 +512,7 @@ func land():
 	dust_burst(player_pos(), 6 if leaped else 3)
 	if fresh_ring:
 		fresh_ring = false
-		grace = SETTLE_TIME
-		cur.spin_scale = 0.0
+		settle = SETTLE_TIME
 		squash = 0.45
 		shake = max(shake, 1.5)
 	if hop_buffer > 0.0:
@@ -588,10 +581,8 @@ func transfer():
 	cur.center = Vector2.ZERO
 	cur.phase = wrapf(cur.phase + PI, -PI, PI)
 	cur.form = 1.0
-	cur.spin_scale = 1.0
 	fresh_ring = true
-	grace = 0.0
-	ramp = 1.0
+	settle = 0.0
 	old.center = c
 	old.phase = wrapf(old.phase + PI, -PI, PI)
 	h = gap_dist - h
@@ -751,7 +742,7 @@ func update_player_sprite(delta):
 	# Procedural run cycle on top of the sprite frames: faster frames, a bounce
 	# per step, a lean into the run, little feet, blinking and dust puffs.
 	var feet_pos = player_pos()
-	var eff_spin = abs(cur.cur_spin()) * cur.spin_scale
+	var eff_spin = abs(cur.cur_spin())
 	var running = p_state == P.GROUND and state == St.PLAYING and eff_spin > 0.15
 	var facing = -1.0 if cur.cur_spin() > 0 else 1.0
 	player.flip_h = facing < 0
@@ -811,6 +802,9 @@ func update_player_sprite(delta):
 		player.position = feet_pos
 	elif p_state != P.DEAD:
 		player.modulate.a = 0.35 if inv_t > 0.0 and int(inv_t * 16.0) % 2 == 0 else 1.0
+		var red = clamp(deny_t / 0.3, 0.0, 1.0)
+		player.modulate.g = 1.0 - 0.6 * red
+		player.modulate.b = 1.0 - 0.6 * red
 		player.rotation = lerp_angle(player.rotation, lean, 1.0 - exp(-14.0 * delta))
 		player.position = feet_pos + Vector2(0, -bob)
 
@@ -819,7 +813,7 @@ func draw_feet():
 		return
 	var base = player_pos()
 	var facing = -1.0 if player.flip_h else 1.0
-	var running = p_state == P.GROUND and state == St.PLAYING and abs(cur.cur_spin()) * cur.spin_scale > 0.15
+	var running = p_state == P.GROUND and state == St.PLAYING and abs(cur.cur_spin()) > 0.15
 	for i in range(2):
 		var off = Vector2(-3.0 + 6.0 * i, -1.0)
 		if running:
@@ -875,7 +869,7 @@ func press_hop():
 func press_leap():
 	match state:
 		St.PLAYING:
-			if grace > 0.0:
+			if settle > 0.0:
 				# not charged yet: hop instead, and show it
 				deny()
 				if p_state == P.GROUND:
@@ -903,8 +897,7 @@ func start_game():
 	ring_time_max = time_for(0)
 	ring_time = ring_time_max
 	death_reason = ""
-	grace = SETTLE_TIME          # the first ring settles too, so every ring starts the same way
-	cur.spin_scale = 0.0
+	settle = SETTLE_TIME          # the first ring starts in slow motion too, like every other ring
 	sfx.play("start")
 
 func toggle_pause():
@@ -939,7 +932,6 @@ func _draw():
 	draw_trail()
 	draw_power_auras()
 	draw_feet()
-	draw_leap_meter()
 	for e in flyers:
 		draw_circle(e.p, ORB_R * 0.8, Color(1, 0.85, 0.3))
 	for e in shards:
@@ -970,26 +962,6 @@ func draw_trail():
 		draw_texture_rect_region(tex, Rect2(-32, -63, 64, 64),
 			Rect2((fr % 8) * 64, (fr / 8) * 64, 64, 64), Color(0.6, 0.9, 1.0, a))
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-
-func draw_leap_meter():
-	# small charge meter over the head while the leap is cooling down,
-	# and a chevron that pops when it is ready again
-	if state != St.PLAYING or not player.visible or p_state == P.FALLING:
-		return
-	var p = player_pos() + Vector2(0, -PLAYER_H - 9)
-	if deny_t > 0.0:
-		p.x += sin(deny_t * 60.0) * 2.0
-	if grace > 0.0:
-		var frac = 1.0 - grace / SETTLE_TIME
-		var col = Color(1, 0.4, 0.45) if deny_t > 0.0 else Color(0.6, 0.95, 1.0)
-		draw_arc(p, 4.0, 0, TAU, 16, Color(1, 1, 1, 0.18), 2.0, true)
-		draw_arc(p, 4.0, TOP, TOP + TAU * frac, int(max(3, 16 * frac)), col, 2.0, true)
-	elif ready_flash > 0.0:
-		var k = ready_flash / 0.45
-		var sz = 3.0 + (1.0 - k) * 3.0
-		var col = Color(0.6, 0.95, 1.0, k)
-		draw_line(p + Vector2(-sz, sz * 0.5), p + Vector2(0, -sz * 0.5), col, 2.0, true)
-		draw_line(p + Vector2(0, -sz * 0.5), p + Vector2(sz, sz * 0.5), col, 2.0, true)
 
 func draw_power_auras():
 	if not player.visible or p_state == P.DEAD:
