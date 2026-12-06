@@ -24,6 +24,8 @@ you can climb.
   over about a second. You can't leap again until full speed returns. A chime
   tells you when, and leaping before then just gives you a hop.
 * **Coins** (gold) are worth 25 points. Some float above spikes, so you have to hop for them.
+  You can also grab coins and power-ups hanging from the ring above you by hopping
+  up into them.
 * **Twist orbs** (purple) reverse the ring's spin.
 * **Time orbs** (green) add 3 seconds to the ring's timer.
 

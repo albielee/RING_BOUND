@@ -539,35 +539,43 @@ func check_spikes():
 				return
 
 func check_orbs():
-	var local = TOP - cur.phase
-	for o in cur.orbs:
-		if o.taken:
+	# Pickups are collected by touching the runner's body, on the ring you are
+	# on and on the ring above, so a hop can grab ones hanging from overhead.
+	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	for r in [cur, nxt]:
+		if r.form < 1.0:
 			continue
-		var d = abs(angdiff(local, o.a)) * cur.radius
-		if d < ORB_R + 6.0 and abs((h + PLAYER_H * 0.5) - o.h) < ORB_R + PLAYER_H * 0.5:
-			o.taken = true
-			var pos = cur.center + Vector2(cos(TOP), sin(TOP)) * (cur.radius + o.h)
-			match o.kind:
-				"coin":
-					coins += 1
-					add_score(25, pos, Color(1, 0.85, 0.3))
-					sfx.play("coin")
-					burst(pos, Color(1, 0.85, 0.3), 8)
-				"twist":
-					cur.spin = -cur.spin
-					cur.osc_amp = -cur.osc_amp
-					add_score(50, pos, Color(0.8, 0.5, 1))
-					popup(pos + Vector2(0, -12), "TWIST!", Color(0.8, 0.5, 1))
-					sfx.play("twist")
-					burst(pos, Color(0.8, 0.5, 1), 12)
-				"time":
-					ring_time = min(ring_time + 3.0, ring_time_max + 3.0)
-					add_score(50, pos, Color(0.4, 1, 0.6))
-					popup(pos + Vector2(0, -12), "+3s", Color(0.4, 1, 0.6))
-					sfx.play("time")
-					burst(pos, Color(0.4, 1, 0.6), 12)
-				_:
-					activate(o.kind, pos)
+		for o in r.orbs:
+			if o.taken:
+				continue
+			var pos = orb_world_pos(r, o)
+			var reach = ORB_R * (1.25 if o.kind != "coin" else 1.0)
+			if abs(pos.x - body.x) < reach + 6.0 and abs(pos.y - body.y) < reach + PLAYER_H * 0.5:
+				o.taken = true
+				collect(r, o, pos)
+
+func collect(r, o, pos):
+	match o.kind:
+		"coin":
+			coins += 1
+			add_score(25, pos, Color(1, 0.85, 0.3))
+			sfx.play("coin")
+			burst(pos, Color(1, 0.85, 0.3), 8)
+		"twist":
+			r.spin = -r.spin
+			r.osc_amp = -r.osc_amp
+			add_score(50, pos, Color(0.8, 0.5, 1))
+			popup(pos + Vector2(0, -12), "TWIST!", Color(0.8, 0.5, 1))
+			sfx.play("twist")
+			burst(pos, Color(0.8, 0.5, 1), 12)
+		"time":
+			ring_time = min(ring_time + 3.0, ring_time_max + 3.0)
+			add_score(50, pos, Color(0.4, 1, 0.6))
+			popup(pos + Vector2(0, -12), "+3s", Color(0.4, 1, 0.6))
+			sfx.play("time")
+			burst(pos, Color(0.4, 1, 0.6), 12)
+		_:
+			activate(o.kind, pos)
 
 func transfer():
 	# Rotate the world 180 degrees about the next ring's centre and move that
