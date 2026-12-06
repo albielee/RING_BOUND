@@ -25,6 +25,7 @@ texture = ExtResource( 2 )
 centered = false
 offset = Vector2( -32, -63 )
 hframes = 8
+vframes = 2
 
 [node name="Sfx" type="Node" parent="."]
 script = ExtResource( 3 )

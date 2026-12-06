@@ -87,6 +87,9 @@ var leaped = false
 var hop_buffer = 0.0
 var squash = 0.0
 var anim_t = 0.0
+var run_phase = 0.0
+var blink_t = 2.0
+var dust_t = 0.0
 var death_reason = ""
 var over_time = 0.0
 
@@ -582,23 +585,76 @@ func player_pos():
 	return cur.center + Vector2(0, -(cur.radius + h))
 
 func update_player_sprite(delta):
-	player.position = player_pos()
+	# Procedural run cycle on top of the sprite frames: faster frames, a bounce
+	# per step, a lean into the run, little feet, blinking and dust puffs.
+	var feet_pos = player_pos()
+	var eff_spin = abs(cur.cur_spin()) * cur.spin_scale
+	var running = p_state == P.GROUND and state == St.PLAYING and eff_spin > 0.15
+	var facing = -1.0 if cur.cur_spin() > 0 else 1.0
+	player.flip_h = facing < 0
 	squash = lerp(squash, 0.0, 1.0 - exp(-12.0 * delta))
-	var base = 0.38
-	player.scale = Vector2(base * (1.0 + squash * 0.6), base * (1.0 - squash))
-	player.flip_h = cur.cur_spin() > 0
-	if p_state == P.GROUND and state == St.PLAYING:
-		anim_t += delta * (2.0 + abs(cur.cur_spin()) * cur.spin_scale * 4.0)
-		player.frame = int(anim_t) % 8
+
+	var bob = 0.0
+	var step_squash = 0.0
+	var lean = 0.0
+	if running:
+		var rate = 14.0 + eff_spin * 3.0           # sprite frames per second
+		anim_t += delta * rate
+		run_phase += delta * rate * PI / 4.0      # a step every 4 frames, a stride every 8
+		var step = abs(sin(run_phase))
+		bob = step * 2.2
+		step_squash = (1.0 - step) * 0.08
+		lean = 0.14 * facing * min(1.0, eff_spin / 2.0)
+		dust_t -= delta
+		if dust_t <= 0.0:
+			dust_t = rand_range(0.08, 0.16)
+			sparks.append({"p": feet_pos + Vector2(-facing * 4.0, -1.0),
+				"v": Vector2(-facing * rand_range(20, 45), rand_range(-18, -6)),
+				"life": rand_range(0.25, 0.4), "col": Color(0.75, 0.8, 1.0, 0.6), "r": rand_range(1.0, 2.0)})
 	elif p_state == P.GROUND:
-		anim_t += delta * 5.0
-		player.frame = int(anim_t) % 8
+		anim_t += delta * 6.0
+		run_phase = lerp(run_phase, 0.0, 0.2)
+		step_squash = sin(OS.get_ticks_msec() * 0.004) * 0.03   # idle breathing
 	elif p_state == P.AIR:
-		player.frame = 0 if v > 0 else 3
-	if p_state != P.FALLING and p_state != P.DEAD:
-		player.rotation = 0
+		anim_t += delta * 10.0
+		step_squash = -clamp(v / 900.0, -0.12, 0.22)            # stretch up, squash down
+	player.frame = int(anim_t) % 8
+
+	# blinking (second row of the sheet)
+	blink_t -= delta
+	if blink_t <= 0.0:
+		blink_t = rand_range(1.8, 4.0)
+	if blink_t < 0.12 and p_state != P.DEAD:
+		player.frame += 8
+
+	var base = 0.38
+	var sq = squash + step_squash
+	player.scale = Vector2(base * (1.0 + sq * 0.6), base * (1.0 - sq))
 	if p_state == P.FALLING:
 		player.modulate.a = clamp(1.0 + h / cur.radius, 0.2, 1.0)
+		player.position = feet_pos
+	elif p_state != P.DEAD:
+		player.rotation = lerp_angle(player.rotation, lean, 1.0 - exp(-14.0 * delta))
+		player.position = feet_pos + Vector2(0, -bob)
+
+func draw_feet():
+	if not player.visible or p_state == P.FALLING or p_state == P.DEAD:
+		return
+	var base = player_pos()
+	var facing = -1.0 if player.flip_h else 1.0
+	var running = p_state == P.GROUND and state == St.PLAYING and abs(cur.cur_spin()) * cur.spin_scale > 0.15
+	for i in range(2):
+		var off = Vector2(-3.0 + 6.0 * i, -1.0)
+		if running:
+			var ph = run_phase + i * PI
+			off = Vector2(cos(ph) * 4.5 * facing, -max(0.0, sin(ph)) * 3.0 - 1.0)
+		elif p_state == P.AIR:
+			off = Vector2((-2.0 + 4.0 * i) * 0.8, -2.0 + (2.0 if v < 0 else 0.0))
+		var p = base + off.rotated(player.rotation)
+		draw_set_transform(p, 0, Vector2(1.0, 0.7))
+		draw_circle(Vector2.ZERO, 3.4, Color(0.086, 0.094, 0.19))
+		draw_circle(Vector2.ZERO, 2.4, Color(0.86, 0.89, 1.0))
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 # ------------------------------------------------------------------ input
 
@@ -690,6 +746,7 @@ func save_best():
 func _draw():
 	draw_ring(nxt, false)
 	draw_ring(cur, true)
+	draw_feet()
 	for e in shards:
 		var d = Vector2(cos(e.a), sin(e.a)) * e.len * 0.5
 		var c = e.col
@@ -698,7 +755,7 @@ func _draw():
 	for e in sparks:
 		var c = e.col
 		c.a = clamp(e.life * 1.5, 0, 1)
-		draw_circle(e.p, 1.6, c)
+		draw_circle(e.p, e.get("r", 1.6), c)
 	for e in popups:
 		var c = e.col
 		c.a = clamp(e.life * 1.5, 0, 1)
