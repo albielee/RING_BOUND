@@ -26,7 +26,8 @@ you can climb.
   * If a gap passes under you on the inside floor, you fall out of the ring and you're out.
   * If the ring runs out of time while your gravity points up (on the ceiling, or
     mid-flip towards it), you don't go down with it: you fall up into the next ring.
-  * Dropping in always lands you on clear floor.
+  * Dropping in lands you on clear floor. On fast rings a second, narrower gap can
+    drop you near a floor gap: flip gravity mid-fall to get away from it.
 * **Spikes:** touch one and you're out.
 * **Floating spikes** (red, spiky balls) hover at coin height, both above your
   ring and hanging down from the ring above. Hop or leap into one and you're out.

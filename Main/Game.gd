@@ -390,41 +390,64 @@ func make_ring(n, safe_local):
 		occupied.append([safe_local, 1.4 if n == 0 else 0.9])
 	else:
 		# every ring keeps one clear landing zone, so a safe leap always exists
-		occupied.append([rand_range(-PI, PI), 0.35 + smax * 0.15])
+		occupied.append([rand_range(-PI, PI), 0.35 + smax * 0.15, smax * 0.15])
 
 	# gaps: always narrow enough to clear with a single hop at the slowest spin
-	var ng = int(clamp(1 + n / 3, 1, 3))
+	# one gap on the first ring; after that a second one is likely, more so later on
+	var ng = 1
+	if n >= 1 and randf() < min(0.45 + 0.03 * n, 0.75):
+		ng = 2
 	var hw_max = (smin * air * 0.8 - 2.0 * foot_ang) * 0.5
 	var hw_min = foot_ang + 0.05
+	# Falling in through a gap always lands you on the same stretch of the inside
+	# floor (half a turn round, minus how far the ring spins during the fall).
+	# That stretch is kept clear, so dropping in is never an instant death, and
+	# no gap is placed where another gap's landing stretch would be.
+	var t_fall = inside_fall_time(r.radius)
+	var inner_occ = []   # the inside only meets gaps, landing spots and inside spikes
+	var lands = []       # [angle, half width] of each gap's landing stretch
 	for _i in range(ng):
 		if hw_max <= hw_min:
 			break
 		var hw = rand_range(lerp(hw_min, hw_max, min(0.3 + n * 0.04, 0.9)), hw_max)
-		var a = find_slot(occupied, hw, spacing)
-		if a == null:
+		if not r.gaps.empty():
+			# extra gaps are narrower, so fast rings still have room for them
+			hw = min(hw, max(hw_min, 0.26))
+		var placed = false
+		for _try in range(20):
+			var a = find_slot(occupied, hw, spacing)
+			if a == null:
+				break
+			var land = wrapf(a + PI - r.spin * t_fall, -PI, PI)
+			# (a drop from the top of a hop takes a little longer, hence the spin margin)
+			var zone = hw + foot_ang + abs(r.osc_amp) * t_fall + abs(r.spin) * 0.12 + 0.12
+			var ok = true
+			for g2 in r.gaps:
+				if abs(angdiff(land, g2[0])) < zone + g2[1]:
+					ok = false
+			for l in lands:
+				if abs(angdiff(a, l[0])) < l[1] + hw:
+					ok = false
+			if ok:
+				occupied.append([a, hw])
+				r.gaps.append([a, hw])
+				lands.append([land, zone])
+				placed = true
+				break
+		if not placed and r.gaps.size() == 1 and n >= 6:
+			# Fast rings spin too far during the fall for two gaps to both drop you
+			# onto clear floor. Allow one narrow extra gap anyway: a drop through it
+			# can land near a floor gap, which a mid-fall gravity flip escapes.
+			var a = find_slot(occupied, hw, spacing)
+			if a != null:
+				occupied.append([a, hw])
+				r.gaps.append([a, hw])
+				placed = true
+		if not placed:
 			break
-		occupied.append([a, hw])
-		r.gaps.append([a, hw])
 	r.gaps.sort_custom(self, "_sort_first")
-
-	# Falling in through a gap always lands you on the same stretch of the inside
-	# floor (half a turn round, minus how far the ring spins during the fall).
-	# Keep that stretch clear, so dropping in is never an instant death.
-	var t_fall = inside_fall_time(r.radius)
-	var inner_occ = []   # the inside only meets gaps, landing spots and inside spikes
-	for g in r.gaps.duplicate():
-		var land = wrapf(g[0] + PI - r.spin * t_fall, -PI, PI)
-		# (a drop from the top of a hop takes a little longer, hence the spin margin)
-		var zone = g[1] + foot_ang + abs(r.osc_amp) * t_fall + abs(r.spin) * 0.12 + 0.12
-		var clash = false
-		for g2 in r.gaps:
-			if abs(angdiff(land, g2[0])) < zone + g2[1]:
-				clash = true
-		if clash:
-			r.gaps.erase(g)
-		else:
-			occupied.append([land, zone])
-			inner_occ.append([land, zone, smax * 0.2])
+	for l in lands:
+		inner_occ.append([l[0], l[1], smax * 0.2])
 	for g in r.gaps:
 		inner_occ.append([g[0], g[1]])
 
