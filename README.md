@@ -43,7 +43,10 @@ left with a bar that drains as they run down.
 | x2 Score | Orange orb, "x2" | Doubles every point you earn for 8 seconds |
 | Float | Lilac orb, chevrons | Gaps can't drop you for 5 seconds. You walk across them on light bridges |
 
-Scoring: 100 per ring climbed, plus coins and orbs. Your best score is saved between sessions.
+Scoring: each ring you leave is worth 50 points, plus up to 100 more for the share
+of its coins you collected. Clear every coin for the full 150 and an "ALL COINS!"
+callout. The counter in the top right shows the current ring's coins. Coins
+(25 each) and orbs score on top of that. Your best score is saved between sessions.
 
 Difficulty goes up with every ring: faster spin, more gaps and spikes, shorter
 timers, and (from ring 6) rings whose speed surges and slows. Every ring is

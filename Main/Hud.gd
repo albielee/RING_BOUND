@@ -97,6 +97,11 @@ func _draw():
 			var tw = text_w(tm, f_small)
 			var tc = soft if game.ring_time > 2.0 else Color(1, 0.4, 0.45)
 			draw_text(Vector2(rect_size.x - tw - 10, 34), tm, tc, f_small)
+			var tally = game.coin_tally(game.cur)
+			if tally[1] > 0:
+				var ct = "RING ● %d/%d" % tally
+				var cc = Color(1, 0.85, 0.3) if tally[0] == tally[1] else soft
+				draw_text(Vector2(rect_size.x - text_w(ct, f_small) - 10, 48), ct, cc, f_small)
 			draw_powers()
 			if game.state == S.PLAYING and game.level == 0 and game.ring_time > game.ring_time_max - 3.5:
 				centered(f_small, rect_size.y - 24, "Swipe up / ↑ to leap", Color(1, 1, 1, 0.8))

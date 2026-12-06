@@ -362,6 +362,17 @@ func update_powers(delta):
 						o.taken = true
 						flyers.append({"p": p, "life": 1.0})
 
+func coin_tally(r):
+	# [collected, total] coins on a ring
+	var got = 0
+	var total = 0
+	for o in r.orbs:
+		if o.kind == "coin":
+			total += 1
+			if o.taken:
+				got += 1
+	return [got, total]
+
 func orb_world_pos(r, o):
 	var a = o.a + r.phase
 	return r.center + Vector2(cos(a), sin(a)) * (r.radius + o.h)
@@ -613,7 +624,17 @@ func transfer():
 	if not old.broken:
 		shatter(old)
 	level += 1
-	add_score(100, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
+	# ring reward: 50 for clearing it, plus up to 100 for the share of its coins
+	# you collected (coins on the ring above count towards that ring)
+	var tally = coin_tally(old)
+	var frac = 1.0 if tally[1] == 0 else float(tally[0]) / tally[1]
+	var at = Vector2(0, -cur.radius - 34)
+	add_score(50 + int(round(100.0 * frac)), at, Color(0.6, 0.95, 1))
+	if tally[1] > 0 and tally[0] == tally[1]:
+		popup(at + Vector2(0, -10), "ALL COINS!", Color(1, 0.85, 0.3))
+		sfx.play("coin")
+	elif tally[1] > 0:
+		popup(at + Vector2(0, -10), "%d/%d COINS" % tally, Color(0.7, 0.7, 0.8))
 	ring_time_max = time_for(level)
 	ring_time = ring_time_max
 	death_reason = ""
