@@ -19,6 +19,8 @@ you can climb.
 * **Timer:** the arc inside your ring is its countdown. When it runs out the ring
   crumbles, so leap before that happens. Time left over becomes bonus points.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.
+  Once you land, the new ring holds still for a moment and its timer is paused,
+  then it eases back up to speed.
 * **Coins** (gold) are worth 25 points. Some float above spikes, so you have to hop for them.
 * **Twist orbs** (purple) reverse the ring's spin.
 * **Time orbs** (green) add 3 seconds to the ring's timer.

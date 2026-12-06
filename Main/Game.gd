@@ -9,7 +9,9 @@ extends Node2D
 # given the opposite rotation, then eased back. That is the "world flip".
 
 const GRAVITY = 1100.0
-const HOP_V = 255.0          # apex ~30px: never enough to reach the next ring
+const HOP_V = 285.0          # apex ~37px: never enough to reach the next ring
+const GRACE_TIME = 0.8       # after landing on a new ring: no spin, no countdown
+const SPIN_RAMP_TIME = 0.4   # then the spin eases back up to full speed
 const LEAP_V = 400.0         # apex well past the midpoint between rings
 const LEAP_UPGRADE_WINDOW = 0.18
 const COYOTE_TIME = 0.06
@@ -42,6 +44,7 @@ class Ring:
 	var broken = false
 	var hue = 0.5
 	var level = 0
+	var spin_scale = 1.0
 
 	func cur_spin():
 		return spin + osc_amp * sin(t * osc_freq)
@@ -49,7 +52,7 @@ class Ring:
 	func advance(delta, spinning):
 		t += delta
 		if spinning:
-			phase = wrapf(phase + cur_spin() * delta, -PI, PI)
+			phase = wrapf(phase + cur_spin() * spin_scale * delta, -PI, PI)
 		form = min(1.0, form + delta * 2.5)
 
 onready var cam = $Camera
@@ -70,6 +73,9 @@ var new_best = false
 var ring_time = 0.0
 var ring_time_max = 1.0
 var tick_acc = 0.0
+var grace = 0.0
+var ramp = 1.0
+var fresh_ring = false
 
 # player
 var p_state = P.GROUND
@@ -112,6 +118,9 @@ func _ready():
 
 func new_world():
 	level = 0
+	grace = 0.0
+	ramp = 1.0
+	fresh_ring = false
 	score = 0
 	coins = 0
 	new_best = false
@@ -140,7 +149,7 @@ func new_world():
 
 func place_next():
 	nxt = make_ring(level + 1, null)
-	gap_dist = rand_range(70.0, 90.0)
+	gap_dist = rand_range(84.0, 102.0)
 	nxt.center = Vector2(0, -(cur.radius + gap_dist + nxt.radius))
 
 func time_for(n):
@@ -254,6 +263,8 @@ func _process(delta):
 	if state == St.PAUSED:
 		return
 	var playing = state == St.PLAYING
+	if playing:
+		update_grace(delta)
 	cur.advance(delta, playing or state == St.OVER)
 	nxt.advance(delta, true)
 	if playing:
@@ -268,8 +279,22 @@ func _process(delta):
 	update_player_sprite(delta)
 	update()
 
+func update_grace(delta):
+	if grace > 0.0:
+		grace = max(0.0, grace - delta)
+		cur.spin_scale = 0.0
+		if grace == 0.0:
+			ramp = 0.0
+	elif ramp < 1.0:
+		ramp = min(1.0, ramp + delta / SPIN_RAMP_TIME)
+		cur.spin_scale = ramp * ramp * (3.0 - 2.0 * ramp)
+	else:
+		cur.spin_scale = 1.0
+
 func update_timer(delta):
 	if cur.broken:
+		return
+	if grace > 0.0:
 		return
 	ring_time -= delta
 	if ring_time < 2.0:
@@ -361,6 +386,10 @@ func land():
 	coyote = 0.0
 	squash = 0.3
 	sfx.play("land")
+	if fresh_ring:
+		fresh_ring = false
+		grace = GRACE_TIME
+		cur.spin_scale = 0.0
 	if hop_buffer > 0.0:
 		hop_buffer = 0.0
 		do_hop()
@@ -419,6 +448,10 @@ func transfer():
 	cur.center = Vector2.ZERO
 	cur.phase = wrapf(cur.phase + PI, -PI, PI)
 	cur.form = 1.0
+	cur.spin_scale = 1.0
+	fresh_ring = true
+	grace = 0.0
+	ramp = 1.0
 	old.center = c
 	old.phase = wrapf(old.phase + PI, -PI, PI)
 	h = gap_dist - h
@@ -555,7 +588,7 @@ func update_player_sprite(delta):
 	player.scale = Vector2(base * (1.0 + squash * 0.6), base * (1.0 - squash))
 	player.flip_h = cur.cur_spin() > 0
 	if p_state == P.GROUND and state == St.PLAYING:
-		anim_t += delta * (6.0 + abs(cur.cur_spin()) * 3.0)
+		anim_t += delta * (2.0 + abs(cur.cur_spin()) * cur.spin_scale * 4.0)
 		player.frame = int(anim_t) % 8
 	elif p_state == P.GROUND:
 		anim_t += delta * 5.0
@@ -752,6 +785,8 @@ func draw_ring(r, is_cur):
 		var tc = Color(1, 0.3, 0.35).linear_interpolate(Color(col.r, col.g, col.b), clamp(frac * 2.0, 0, 1))
 		if ring_time < 2.0 and int(ring_time * 6.0) % 2 == 0:
 			tc = Color(1, 1, 1)
+		if grace > 0.0:
+			tc = Color(1, 1, 1).linear_interpolate(Color(col.r, col.g, col.b), 0.5 + 0.5 * sin(grace * 25.0))
 		tc.a = 0.85
 		if frac > 0.0:
 			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0, true)
