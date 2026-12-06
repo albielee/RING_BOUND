@@ -13,6 +13,12 @@ const HOP_V = 285.0          # apex ~37px: never enough to reach the next ring
 const GRACE_TIME = 0.8       # after landing on a new ring: no spin, no countdown
 const SPIN_RAMP_TIME = 0.4   # then the spin eases back up to full speed
 const LEAP_V = 400.0         # apex well past the midpoint between rings
+const APEX_BAND = 80.0       # below this vertical speed the jump "hangs"...
+const APEX_GRAVITY = 0.55    # ...with lighter gravity
+const FALL_GRAVITY = 1.3     # and falls back faster than it rose
+const HOP_AIR = 0.6          # hop airtime with the curve above (for fair ring layout)
+const LEAP_COOLDOWN = 1.6    # seconds after landing on a new ring before you can leap again
+const TRAIL_LEN = 7
 const LEAP_UPGRADE_WINDOW = 0.18
 const COYOTE_TIME = 0.06
 const HOP_BUFFER_TIME = 0.12
@@ -22,7 +28,7 @@ const SPIKE_H = 12.0
 const SPIKE_HALF = 7.0
 const ORB_R = 5.0
 const TOP = -PI / 2          # world angle of the player on the current ring
-const FLIP_TIME = 0.5
+const FLIP_TIME = 0.6
 const SWIPE_DIST = 22.0
 const SAVE_PATH = "user://ringbound.cfg"
 const MAGNET_RANGE = 85.0
@@ -93,6 +99,11 @@ var anim_t = 0.0
 var run_phase = 0.0
 var blink_t = 2.0
 var dust_t = 0.0
+var leap_cd = 0.0
+var ready_flash = 0.0
+var deny_t = 0.0
+var trail = []
+var trail_tick = 0
 var death_reason = ""
 var over_time = 0.0
 
@@ -138,6 +149,10 @@ func _ready():
 
 func new_world():
 	level = 0
+	leap_cd = 0.0
+	ready_flash = 0.0
+	deny_t = 0.0
+	trail.clear()
 	active.clear()
 	shield = false
 	inv_t = 0.0
@@ -174,7 +189,7 @@ func new_world():
 
 func place_next():
 	nxt = make_ring(level + 1, null)
-	gap_dist = rand_range(84.0, 102.0)
+	gap_dist = rand_range(86.0, 102.0)
 	nxt.center = Vector2(0, -(cur.radius + gap_dist + nxt.radius))
 
 func time_for(n):
@@ -193,7 +208,7 @@ func make_ring(n, safe_local):
 		r.osc_freq = rand_range(1.2, 2.2)
 	var smin = abs(r.spin) - abs(r.osc_amp)
 	var smax = abs(r.spin) + abs(r.osc_amp)
-	var air = 2.0 * HOP_V / GRAVITY
+	var air = HOP_AIR
 	var foot_ang = FOOT / r.radius
 	var spacing = max(0.42, smax * 0.38)
 	var occupied = []
@@ -402,6 +417,13 @@ func update_timer(delta):
 
 func update_player(delta):
 	hop_buffer = max(0.0, hop_buffer - delta)
+	deny_t = max(0.0, deny_t - delta)
+	ready_flash = max(0.0, ready_flash - delta)
+	if leap_cd > 0.0 and p_state == P.GROUND:
+		leap_cd = max(0.0, leap_cd - delta)
+		if leap_cd == 0.0:
+			ready_flash = 0.45
+			sfx.play("ready")
 	match p_state:
 		P.GROUND:
 			h = 0.0
@@ -417,7 +439,7 @@ func update_player(delta):
 					start_fall()
 		P.AIR:
 			hop_time += delta
-			v -= GRAVITY * delta
+			v -= GRAVITY * gravity_scale(v) * delta
 			h += v * delta
 			if h > gap_dist * 0.5:
 				transfer()
@@ -433,6 +455,11 @@ func update_player(delta):
 			return
 	check_spikes()
 	check_orbs()
+
+func gravity_scale(vel):
+	if abs(vel) < APEX_BAND:
+		return APEX_GRAVITY
+	return FALL_GRAVITY if vel < 0.0 else 1.0
 
 func fall_step(delta):
 	v -= GRAVITY * 0.6 * delta
@@ -470,6 +497,7 @@ func do_hop():
 	hop_time = 0.0
 	leaped = false
 	squash = -0.25
+	dust_burst(player_pos(), 2)
 	sfx.play("hop")
 
 func do_leap():
@@ -478,6 +506,8 @@ func do_leap():
 	hop_time = 0.0
 	leaped = true
 	squash = -0.4
+	trail.clear()
+	dust_burst(player_pos(), 5)
 	sfx.play("leap")
 
 func land():
@@ -487,10 +517,14 @@ func land():
 	coyote = 0.0
 	squash = 0.3
 	sfx.play("land")
+	dust_burst(player_pos(), 6 if leaped else 3)
 	if fresh_ring:
 		fresh_ring = false
 		grace = GRACE_TIME
 		cur.spin_scale = 0.0
+		leap_cd = LEAP_COOLDOWN
+		squash = 0.45
+		shake = max(shake, 1.5)
 	if hop_buffer > 0.0:
 		hop_buffer = 0.0
 		do_hop()
@@ -553,7 +587,6 @@ func transfer():
 	# plus a half turn, so nothing visibly jumps; then it eases back upright.
 	var c = nxt.center
 	var old = cur
-	var bonus = int(ring_time * 10.0)
 	cur = nxt
 	cur.center = Vector2.ZERO
 	cur.phase = wrapf(cur.phase + PI, -PI, PI)
@@ -576,6 +609,8 @@ func transfer():
 		e.p = c - e.p
 	for e in flyers:
 		e.p = c - e.p
+	for e in trail:
+		e.p = c - e.p
 	cam.position = c - cam.position
 	flip_from = PI if cur.spin > 0 else -PI
 	cam.rotation = flip_from
@@ -584,10 +619,7 @@ func transfer():
 	if not old.broken:
 		shatter(old)
 	level += 1
-	if not old.broken:
-		add_score(100 + bonus, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
-	else:
-		add_score(100, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
+	add_score(100, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
 	ring_time_max = time_for(level)
 	ring_time = ring_time_max
 	death_reason = ""
@@ -649,6 +681,13 @@ func shatter(r):
 		sparks.append({"p": r.center + dir * r.radius, "v": dir * 80, "life": 0.8,
 			"col": Color(1, 0.35, 0.45)})
 
+func dust_burst(pos, n):
+	for i in range(n):
+		var side = -1.0 if i % 2 == 0 else 1.0
+		sparks.append({"p": pos + Vector2(side * rand_range(2, 6), -1),
+			"v": Vector2(side * rand_range(25, 60), rand_range(-25, -8)),
+			"life": rand_range(0.25, 0.45), "col": Color(0.75, 0.8, 1.0, 0.6), "r": rand_range(1.2, 2.2)})
+
 func burst(pos, col, n):
 	for _i in range(n):
 		var a = rand_range(0, TAU)
@@ -697,10 +736,13 @@ func cam_target():
 	return Vector2(0, -(cur.radius + gap_dist * 0.5) + 10)
 
 func update_camera(delta):
-	cam.position = cam.position.linear_interpolate(cam_target(), 1.0 - exp(-7.0 * delta))
+	var target = cam_target()
+	if p_state == P.AIR:
+		target.y -= h * 0.3     # drift with the jump so it feels connected
+	cam.position = cam.position.linear_interpolate(target, 1.0 - exp(-6.0 * delta))
 	if flip_t < 1.0:
 		flip_t = min(1.0, flip_t + delta / FLIP_TIME)
-		var k = 1.0 - pow(1.0 - flip_t, 3)
+		var k = 0.5 - 0.5 * cos(flip_t * PI)   # ease in and out
 		cam.rotation = lerp(flip_from, 0.0, k)
 	shake = max(0.0, shake - delta * 14.0)
 	cam.offset = Vector2(rand_range(-1, 1), rand_range(-1, 1)) * shake
@@ -742,6 +784,7 @@ func update_player_sprite(delta):
 	elif p_state == P.AIR:
 		anim_t += delta * 10.0
 		step_squash = -clamp(v / 900.0, -0.12, 0.22)            # stretch up, squash down
+		lean = facing * clamp(-v / 900.0, -0.16, 0.22)          # lean back rising, forward falling
 	player.frame = int(anim_t) % 8
 
 	# blinking (second row of the sheet)
@@ -750,6 +793,18 @@ func update_player_sprite(delta):
 		blink_t = rand_range(1.8, 4.0)
 	if blink_t < 0.12 and p_state != P.DEAD:
 		player.frame += 8
+
+	# afterimage trail while leaping
+	for e in trail:
+		e.life -= delta * 3.5
+	trail = filter_alive(trail)
+	if p_state == P.AIR and leaped and state == St.PLAYING:
+		trail_tick += 1
+		if trail_tick % 2 == 0:
+			trail.append({"p": player.position, "frame": player.frame, "flip": player.flip_h,
+				"rot": player.rotation, "sc": player.scale, "life": 1.0})
+			if trail.size() > TRAIL_LEN:
+				trail.pop_front()
 
 	var base = 0.38
 	var sq = squash + step_squash
@@ -823,17 +878,28 @@ func press_hop():
 func press_leap():
 	match state:
 		St.PLAYING:
-			if p_state == P.GROUND:
+			if leap_cd > 0.0:
+				# not charged yet: hop instead, and show it
+				deny()
+				if p_state == P.GROUND:
+					do_hop()
+			elif p_state == P.GROUND:
 				do_leap()
 			elif p_state == P.AIR and not leaped and hop_time < LEAP_UPGRADE_WINDOW and v > 0:
 				# a swipe that started as a tap: upgrade the hop to a leap
 				v += LEAP_V - HOP_V
 				leaped = true
+				trail.clear()
 				hop_buffer = 0.0
 				squash = -0.4
 				sfx.play("leap")
 		_:
 			press_hop()
+
+func deny():
+	if deny_t <= 0.0:
+		sfx.play("deny")
+	deny_t = 0.3
 
 func start_game():
 	state = St.PLAYING
@@ -871,8 +937,10 @@ func save_best():
 func _draw():
 	draw_ring(nxt, false)
 	draw_ring(cur, true)
+	draw_trail()
 	draw_power_auras()
 	draw_feet()
+	draw_leap_meter()
 	for e in flyers:
 		draw_circle(e.p, ORB_R * 0.8, Color(1, 0.85, 0.3))
 	for e in shards:
@@ -889,6 +957,40 @@ func _draw():
 		c.a = clamp(e.life * 1.5, 0, 1)
 		var w = font_small.get_string_size(e.text).x
 		draw_string(font_small, e.p - Vector2(w * 0.5, 0), e.text, c)
+
+func draw_trail():
+	var tex = player.texture
+	for i in range(trail.size()):
+		var e = trail[i]
+		var a = e.life * 0.45 * float(i + 1) / trail.size()
+		var sc = e.sc
+		if e.flip:
+			sc.x = -sc.x
+		var fr = int(e.frame)
+		draw_set_transform(e.p, e.rot, sc)
+		draw_texture_rect_region(tex, Rect2(-32, -63, 64, 64),
+			Rect2((fr % 8) * 64, (fr / 8) * 64, 64, 64), Color(0.6, 0.9, 1.0, a))
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+func draw_leap_meter():
+	# small charge meter over the head while the leap is cooling down,
+	# and a chevron that pops when it is ready again
+	if state != St.PLAYING or not player.visible or p_state == P.FALLING:
+		return
+	var p = player_pos() + Vector2(0, -PLAYER_H - 9)
+	if deny_t > 0.0:
+		p.x += sin(deny_t * 60.0) * 2.0
+	if leap_cd > 0.0:
+		var frac = 1.0 - leap_cd / LEAP_COOLDOWN
+		var col = Color(1, 0.4, 0.45) if deny_t > 0.0 else Color(0.6, 0.95, 1.0)
+		draw_arc(p, 4.0, 0, TAU, 16, Color(1, 1, 1, 0.18), 2.0, true)
+		draw_arc(p, 4.0, TOP, TOP + TAU * frac, int(max(3, 16 * frac)), col, 2.0, true)
+	elif ready_flash > 0.0:
+		var k = ready_flash / 0.45
+		var sz = 3.0 + (1.0 - k) * 3.0
+		var col = Color(0.6, 0.95, 1.0, k)
+		draw_line(p + Vector2(-sz, sz * 0.5), p + Vector2(0, -sz * 0.5), col, 2.0, true)
+		draw_line(p + Vector2(0, -sz * 0.5), p + Vector2(sz, sz * 0.5), col, 2.0, true)
 
 func draw_power_auras():
 	if not player.visible or p_state == P.DEAD:

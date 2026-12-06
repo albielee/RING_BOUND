@@ -17,10 +17,13 @@ you can climb.
 * **Gaps:** if one passes under you while you are on the ground, you fall into the ring.
 * **Spikes:** touch one and you're out.
 * **Timer:** the arc inside your ring is its countdown. When it runs out the ring
-  crumbles, so leap before that happens. Time left over becomes bonus points.
+  crumbles, so leap before that happens.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.
   Once you land, the new ring holds still for a moment and its timer is paused,
   then it eases back up to speed.
+* **Leap cooldown:** after landing on a new ring you have to wait 1.6 seconds
+  before you can leap again. A small meter over your head fills up, and a
+  chevron pops when the leap is ready. Leaping too early just gives you a hop.
 * **Coins** (gold) are worth 25 points. Some float above spikes, so you have to hop for them.
 * **Twist orbs** (purple) reverse the ring's spin.
 * **Time orbs** (green) add 3 seconds to the ring's timer.
@@ -39,8 +42,7 @@ left with a bar that drains as they run down.
 | x2 Score | Orange orb, "x2" | Doubles every point you earn for 8 seconds |
 | Float | Lilac orb, chevrons | Gaps can't drop you for 5 seconds. You walk across them on light bridges |
 
-Scoring: 100 per ring climbed, plus 1 point for every tenth of a second left on the timer,
-plus coins and orbs. Your best score is saved between sessions.
+Scoring: 100 per ring climbed, plus coins and orbs. Your best score is saved between sessions.
 
 Difficulty goes up with every ring: faster spin, more gaps and spikes, shorter
 timers, and (from ring 6) rings whose speed surges and slows. Every ring is

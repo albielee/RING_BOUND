@@ -28,6 +28,8 @@ func _ready():
 	streams["power"] = concat([tone(523.0, 0.05, "square", 0.2), tone(659.0, 0.05, "square", 0.2), tone(784.0, 0.05, "square", 0.2), tone(1047.0, 0.12, "square", 0.2)])
 	streams["power_end"] = concat([tone(784.0, 0.06, "triangle", 0.35), tone(523.0, 0.12, "triangle", 0.35)])
 	streams["shield_break"] = concat([tone(1200.0, 0.04, "square", 0.2), tone(900.0, 0.04, "square", 0.2), tone(600.0, 0.1, "square", 0.2)])
+	streams["ready"] = concat([tone(1320.0, 0.03, "sine", 0.35), tone(1760.0, 0.06, "sine", 0.35)])
+	streams["deny"] = sweep(180.0, 120.0, 0.09, "square", 0.18)
 	streams["start"] = concat([tone(523.0, 0.07, "square", 0.2), tone(784.0, 0.1, "square", 0.2)])
 
 func play(name):
