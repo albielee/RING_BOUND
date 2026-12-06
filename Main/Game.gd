@@ -411,9 +411,11 @@ func make_ring(n, safe_local):
 	# floor (half a turn round, minus how far the ring spins during the fall).
 	# Keep that stretch clear, so dropping in is never an instant death.
 	var t_fall = inside_fall_time(r.radius)
+	var inner_occ = []   # the inside only meets gaps, landing spots and inside spikes
 	for g in r.gaps.duplicate():
 		var land = wrapf(g[0] + PI - r.spin * t_fall, -PI, PI)
-		var zone = g[1] + foot_ang + abs(r.osc_amp) * t_fall + 0.12
+		# (a drop from the top of a hop takes a little longer, hence the spin margin)
+		var zone = g[1] + foot_ang + abs(r.osc_amp) * t_fall + abs(r.spin) * 0.12 + 0.12
 		var clash = false
 		for g2 in r.gaps:
 			if abs(angdiff(land, g2[0])) < zone + g2[1]:
@@ -422,6 +424,9 @@ func make_ring(n, safe_local):
 			r.gaps.erase(g)
 		else:
 			occupied.append([land, zone])
+			inner_occ.append([land, zone, smax * 0.2])
+	for g in r.gaps:
+		inner_occ.append([g[0], g[1]])
 
 	# spikes
 	var ns = int(clamp(n / 2 + (1 if n < 2 else 0), 0, 5))
@@ -436,12 +441,12 @@ func make_ring(n, safe_local):
 	# inside spikes: you meet them on the inside floor and hanging from the inside
 	# ceiling. They share the spacing rules with gaps, so every stretch inside
 	# can be hopped too.
-	var nis = 0 if n < 2 else int(clamp(1 + (n - 2) / 4, 1, 3))
+	var nis = 0 if n < 1 else int(clamp(2 + (n - 1) / 3, 2, 6))
 	for _i in range(nis):
-		var a = find_slot(occupied, sh, spacing)
+		var a = find_slot(inner_occ, sh, max(0.36, smax * 0.3))
 		if a == null:
 			break
-		occupied.append([a, sh])
+		inner_occ.append([a, sh])
 		r.ispikes.append(a)
 
 	# floating spikes: you hit them by jumping into them. A hazard you must hop
@@ -560,11 +565,13 @@ func _sort_first(a, b):
 	return a[0] < b[0]
 
 func find_slot(occupied, half, spacing):
-	for _try in range(40):
+	for _try in range(120):
 		var a = rand_range(-PI, PI)
 		var ok = true
 		for o in occupied:
-			if abs(angdiff(a, o[0])) < o[1] + half + spacing:
+			# an entry can carry its own spacing (landing spots only need a margin)
+			var sp = o[2] if o.size() > 2 else spacing
+			if abs(angdiff(a, o[0])) < o[1] + half + sp:
 				ok = false
 				break
 		if ok:
@@ -714,7 +721,14 @@ func update_player(delta):
 		coin_combo = 0
 	deny_t = max(0.0, deny_t - delta)
 	if cur.broken and inside and (p_state == P.GROUND or p_state == P.AIR):
-		start_fall()
+		if gdir == -1:
+			# gravity already points at the next ring: fall up into it
+			exit_up()
+			p_state = P.AIR
+			v = max(v, 30.0)
+			hop_time = 1.0
+		else:
+			start_fall()
 	match p_state:
 		P.GROUND:
 			h = surface_h()
