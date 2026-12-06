@@ -22,7 +22,7 @@ window/size/height=426
 window/size/test_width=520
 window/size/test_height=852
 window/handheld/orientation="portrait"
-window/stretch/mode="2d"
+window/stretch/mode="viewport"
 window/stretch/aspect="keep"
 
 [input]
@@ -55,6 +55,8 @@ pause={
 pointing/emulate_touch_from_mouse=true
 
 [rendering]
+
+2d/snapping/use_gpu_pixel_snap=true
 
 quality/driver/driver_name="GLES2"
 vram_compression/import_etc=true

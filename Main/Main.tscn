@@ -20,10 +20,9 @@ rotating = true
 current = true
 
 [node name="Player" type="Sprite" parent="."]
-scale = Vector2( 0.38, 0.38 )
 texture = ExtResource( 2 )
 centered = false
-offset = Vector2( -32, -63 )
+offset = Vector2( -13, -25 )
 hframes = 8
 vframes = 2
 

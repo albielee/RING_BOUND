@@ -11,8 +11,8 @@ extends Node2D
 const GRAVITY = 1100.0
 const HOP_V = 285.0          # apex ~37px: never enough to reach the next ring
 const SETTLE_TIME = 1.0      # after landing on a new ring the world drops into slow motion and
-                             # speeds back up over this many (real) seconds; leaping unlocks
-                             # when full speed returns
+							 # speeds back up over this many (real) seconds; leaping unlocks
+							 # when full speed returns
 const SETTLE_MIN_SCALE = 0.25  # how slow it gets right after landing
 const SETTLE_HOLD = 0.25     # fraction of SETTLE_TIME spent at the slowest before speeding up
 const LEAP_V = 400.0         # apex well past the midpoint between rings
@@ -20,7 +20,7 @@ const APEX_BAND = 80.0       # below this vertical speed the jump "hangs"...
 const APEX_GRAVITY = 0.55    # ...with lighter gravity
 const FALL_GRAVITY = 1.3     # and falls back faster than it rose
 const HOP_AIR = 0.6          # hop airtime with the curve above (for fair ring layout)
-const TRAIL_LEN = 7
+const TRAIL_LEN = 10
 const LEAP_UPGRADE_WINDOW = 0.18
 const COYOTE_TIME = 0.06
 const HOP_BUFFER_TIME = 0.12
@@ -137,9 +137,7 @@ var flyers = []
 
 func _ready():
 	randomize()
-	font_small = DynamicFont.new()
-	font_small.font_data = load("res://Fonts/DejaVuSans-Bold.ttf")
-	font_small.size = 9
+	font_small = preload("res://Fonts/PixelFont.gd").make()
 	load_best()
 	new_world()
 	state = St.TITLE
@@ -740,7 +738,7 @@ func player_pos():
 
 func update_player_sprite(delta):
 	# Procedural run cycle on top of the sprite frames: faster frames, a bounce
-	# per step, a lean into the run, little feet, blinking and dust puffs.
+	# per step, little feet, blinking and dust puffs.
 	var feet_pos = player_pos()
 	var eff_spin = abs(cur.cur_spin())
 	var running = p_state == P.GROUND and state == St.PLAYING and eff_spin > 0.15
@@ -750,7 +748,6 @@ func update_player_sprite(delta):
 
 	var bob = 0.0
 	var step_squash = 0.0
-	var lean = 0.0
 	if running:
 		var rate = 14.0 + eff_spin * 3.0           # sprite frames per second
 		anim_t += delta * rate
@@ -758,7 +755,6 @@ func update_player_sprite(delta):
 		var step = abs(sin(run_phase))
 		bob = step * 2.2
 		step_squash = (1.0 - step) * 0.08
-		lean = 0.14 * facing * min(1.0, eff_spin / 2.0)
 		dust_t -= delta
 		if dust_t <= 0.0:
 			dust_t = rand_range(0.08, 0.16)
@@ -772,7 +768,6 @@ func update_player_sprite(delta):
 	elif p_state == P.AIR:
 		anim_t += delta * 10.0
 		step_squash = -clamp(v / 900.0, -0.12, 0.22)            # stretch up, squash down
-		lean = facing * clamp(-v / 900.0, -0.16, 0.22)          # lean back rising, forward falling
 	player.frame = int(anim_t) % 8
 
 	# blinking (second row of the sheet)
@@ -788,14 +783,15 @@ func update_player_sprite(delta):
 	trail = filter_alive(trail)
 	if p_state == P.AIR and leaped and state == St.PLAYING:
 		trail_tick += 1
-		if trail_tick % 2 == 0:
+		if trail_tick % 1 == 0:
 			trail.append({"p": player.position, "frame": player.frame, "flip": player.flip_h,
 				"rot": player.rotation, "sc": player.scale, "life": 1.0})
 			if trail.size() > TRAIL_LEN:
 				trail.pop_front()
 
-	var base = 0.38
+	var base = 1.0
 	var sq = squash + step_squash
+	sq *= 0.6   # keep pixel distortion modest
 	player.scale = Vector2(base * (1.0 + sq * 0.6), base * (1.0 - sq))
 	if p_state == P.FALLING:
 		player.modulate.a = clamp(1.0 + h / cur.radius, 0.2, 1.0)
@@ -805,8 +801,9 @@ func update_player_sprite(delta):
 		var red = clamp(deny_t / 0.3, 0.0, 1.0)
 		player.modulate.g = 1.0 - 0.6 * red
 		player.modulate.b = 1.0 - 0.6 * red
-		player.rotation = lerp_angle(player.rotation, lean, 1.0 - exp(-14.0 * delta))
-		player.position = feet_pos + Vector2(0, -bob)
+		# no rotation: a rotated pixel sprite smears its pixels; snap to whole pixels
+		player.rotation = 0.0
+		player.position = (feet_pos + Vector2(0, -bob)).round()
 
 func draw_feet():
 	if not player.visible or p_state == P.FALLING or p_state == P.DEAD:
@@ -821,11 +818,9 @@ func draw_feet():
 			off = Vector2(cos(ph) * 4.5 * facing, -max(0.0, sin(ph)) * 3.0 - 1.0)
 		elif p_state == P.AIR:
 			off = Vector2((-2.0 + 4.0 * i) * 0.8, -2.0 + (2.0 if v < 0 else 0.0))
-		var p = base + off.rotated(player.rotation)
-		draw_set_transform(p, 0, Vector2(1.0, 0.7))
-		draw_circle(Vector2.ZERO, 3.4, Color(0.086, 0.094, 0.19))
-		draw_circle(Vector2.ZERO, 2.4, Color(0.86, 0.89, 1.0))
-	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		var p = (base + off).round()
+		draw_rect(Rect2(p + Vector2(-2, -1), Vector2(5, 3)), Color(0.086, 0.094, 0.19))
+		draw_rect(Rect2(p + Vector2(-1, 0), Vector2(3, 1)), Color(0.86, 0.89, 1.0))
 
 # ------------------------------------------------------------------ input
 
@@ -938,7 +933,7 @@ func _draw():
 		var d = Vector2(cos(e.a), sin(e.a)) * e.len * 0.5
 		var c = e.col
 		c.a = clamp(e.life, 0, 1)
-		draw_line(e.p - d, e.p + d, c, 3.0, true)
+		draw_line(e.p - d, e.p + d, c, 3.0)
 	for e in sparks:
 		var c = e.col
 		c.a = clamp(e.life * 1.5, 0, 1)
@@ -947,21 +942,19 @@ func _draw():
 		var c = e.col
 		c.a = clamp(e.life * 1.5, 0, 1)
 		var w = font_small.get_string_size(e.text).x
-		draw_string(font_small, e.p - Vector2(w * 0.5, 0), e.text, c)
+		draw_string(font_small, (e.p - Vector2(w * 0.5, 0)).round(), e.text, c)
 
 func draw_trail():
-	var tex = player.texture
+	# pixel speed trail behind a leap: small bright squares that shrink and fade
 	for i in range(trail.size()):
 		var e = trail[i]
-		var a = e.life * 0.45 * float(i + 1) / trail.size()
-		var sc = e.sc
-		if e.flip:
-			sc.x = -sc.x
-		var fr = int(e.frame)
-		draw_set_transform(e.p, e.rot, sc)
-		draw_texture_rect_region(tex, Rect2(-32, -63, 64, 64),
-			Rect2((fr % 8) * 64, (fr / 8) * 64, 64, 64), Color(0.6, 0.9, 1.0, a))
-	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		var k = e.life * float(i + 1) / trail.size()
+		var sz = 1.0 + round(2.0 * k)
+		var c = Color(0.6, 0.95, 1.0, 0.25 + 0.6 * k)
+		var centre = (e.p + Vector2(0, -11)).round()
+		draw_rect(Rect2(centre - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), c)
+		draw_rect(Rect2(centre + Vector2(-6, -2) - Vector2(1, 1) * 0.5, Vector2(1, 1)), Color(c.r, c.g, c.b, c.a * 0.6))
+		draw_rect(Rect2(centre + Vector2(6, 3) - Vector2(1, 1) * 0.5, Vector2(1, 1)), Color(c.r, c.g, c.b, c.a * 0.6))
 
 func draw_power_auras():
 	if not player.visible or p_state == P.DEAD:
@@ -972,7 +965,7 @@ func draw_power_auras():
 		var mc = POWERS["magnet"].col
 		for i in range(6):
 			var a0 = t * 1.5 + i * TAU / 6.0
-			draw_arc(body, MAGNET_RANGE, a0, a0 + 0.5, 6, Color(mc.r, mc.g, mc.b, 0.25), 1.5, true)
+			draw_arc(body, MAGNET_RANGE, a0, a0 + 0.5, 6, Color(mc.r, mc.g, mc.b, 0.25), 1.0)
 	if active.has("float"):
 		var fc = POWERS["float"].col
 		# light bridges over the current ring's gaps
@@ -992,8 +985,8 @@ func draw_power_auras():
 		var sc = POWERS["shield"].col
 		var rr = 17.0 + sin(t * 5.0) * 0.8
 		draw_circle(body, rr, Color(sc.r, sc.g, sc.b, 0.10))
-		draw_arc(body, rr, 0, TAU, 32, Color(sc.r, sc.g, sc.b, 0.7), 1.5, true)
-		draw_arc(body, rr - 4.0, -2.4, -1.6, 6, Color(1, 1, 1, 0.6), 1.5, true)
+		draw_arc(body, rr, 0, TAU, 32, Color(sc.r, sc.g, sc.b, 0.7), 1.0)
+		draw_arc(body, rr - 4.0, -2.4, -1.6, 6, Color(1, 1, 1, 0.6), 1.0)
 
 func draw_power_icon(kind, p, k, t):
 	var info = POWERS[kind]
@@ -1007,21 +1000,18 @@ func draw_power_icon(kind, p, k, t):
 			draw_colored_polygon(PoolVector2Array([p + Vector2(-2.6, -3.2), p + Vector2(2.6, -3.2), p]), dark)
 			draw_colored_polygon(PoolVector2Array([p + Vector2(-2.6, 3.2), p + Vector2(2.6, 3.2), p]), dark)
 		"shield":
-			draw_arc(p, ORB_R * 0.75, 0, TAU, 14, dark, 1.4, true)
+			draw_arc(p, ORB_R * 0.75, 0, TAU, 14, dark, 1.0)
 			draw_circle(p + Vector2(-1.2, -1.2), 1.0, white)
 		"magnet":
-			draw_arc(p + Vector2(0, 0.4), 2.6, 0, PI, 8, dark, 1.8, true)
-			draw_line(p + Vector2(-2.6, 0.4), p + Vector2(-2.6, -2.8), dark, 1.8)
-			draw_line(p + Vector2(2.6, 0.4), p + Vector2(2.6, -2.8), dark, 1.8)
+			draw_arc(p + Vector2(0, 0.4), 2.6, 0, PI, 8, dark, 1.0)
+			draw_line(p + Vector2(-2.6, 0.4), p + Vector2(-2.6, -2.8), dark, 1.0)
+			draw_line(p + Vector2(2.6, 0.4), p + Vector2(2.6, -2.8), dark, 1.0)
 		"double":
-			draw_set_transform(p, 0, Vector2(0.62, 0.62))
-			var tw = font_small.get_string_size("x2").x
-			draw_string(font_small, Vector2(-tw * 0.5, 3.5), "x2", dark)
-			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+			draw_string(font_small, (p + Vector2(-2, 4)).round(), "2", dark)
 		"float":
 			for yy in [-1.6, 1.4]:
-				draw_line(p + Vector2(-2.6, yy + 1.4), p + Vector2(0, yy - 1.2), dark, 1.4, true)
-				draw_line(p + Vector2(0, yy - 1.2), p + Vector2(2.6, yy + 1.4), dark, 1.4, true)
+				draw_line(p + Vector2(-2.6, yy + 1.4), p + Vector2(0, yy - 1.2), dark, 1.0)
+				draw_line(p + Vector2(0, yy - 1.2), p + Vector2(2.6, yy + 1.4), dark, 1.0)
 
 func draw_ring(r, is_cur):
 	if r.broken:
@@ -1039,12 +1029,12 @@ func draw_ring(r, is_cur):
 	for i in range(3):
 		var a = r.phase + i * TAU / 3.0
 		var d = Vector2(cos(a), sin(a))
-		draw_line(c + d * 7.0, c + d * (R - 12.0), faint, 2.0, true)
+		draw_line(c + d * 7.0, c + d * (R - 12.0), faint, 2.0)
 
 	# solid arcs between gaps
 	if r.gaps.empty():
-		draw_arc(c, R, 0, TAU, 72, glow, 8.0, true)
-		draw_arc(c, R, 0, TAU, 72, col, 3.0, true)
+		draw_arc(c, R, 0, TAU, 72, glow, 8.0)
+		draw_arc(c, R, 0, TAU, 72, col, 3.0)
 	else:
 		var n = r.gaps.size()
 		for i in range(n):
@@ -1057,8 +1047,8 @@ func draw_ring(r, is_cur):
 			if a1 <= a0:
 				continue
 			var pts = int(max(4, (a1 - a0) / TAU * 72))
-			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, glow, 8.0, true)
-			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, col, 3.0, true)
+			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, glow, 8.0)
+			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, col, 3.0)
 			for a in [a0, a1]:
 				draw_circle(c + Vector2(cos(a + r.phase), sin(a + r.phase)) * R, 2.2, col)
 
@@ -1090,12 +1080,12 @@ func draw_ring(r, is_cur):
 			"twist":
 				draw_circle(p, ORB_R * 1.9 * pulse, Color(0.75, 0.45, 1, 0.18 * k))
 				draw_circle(p, ORB_R, Color(0.75, 0.45, 1, k))
-				draw_arc(p, ORB_R * 0.55, r.t * 4.0, r.t * 4.0 + PI * 1.4, 10, Color(1, 1, 1, k), 1.3, true)
+				draw_arc(p, ORB_R * 0.55, r.t * 4.0, r.t * 4.0 + PI * 1.4, 10, Color(1, 1, 1, k), 1.0)
 			"time":
 				draw_circle(p, ORB_R * 1.9 * pulse, Color(0.4, 1, 0.6, 0.18 * k))
 				draw_circle(p, ORB_R, Color(0.4, 1, 0.6, k))
-				draw_line(p, p + Vector2(0, -3), Color(0.05, 0.2, 0.1, k), 1.3)
-				draw_line(p, p + Vector2(2.2, 0), Color(0.05, 0.2, 0.1, k), 1.3)
+				draw_line(p, p + Vector2(0, -3), Color(0.05, 0.2, 0.1, k), 1.0)
+				draw_line(p, p + Vector2(2.2, 0), Color(0.05, 0.2, 0.1, k), 1.0)
 			_:
 				draw_power_icon(o.kind, p, k, r.t)
 
@@ -1107,4 +1097,4 @@ func draw_ring(r, is_cur):
 			tc = Color(1, 1, 1)
 		tc.a = 0.85
 		if frac > 0.0:
-			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0, true)
+			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0)

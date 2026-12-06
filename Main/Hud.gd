@@ -2,40 +2,37 @@ extends Control
 # All on-screen text, drawn directly so it stays crisp at any window size.
 
 var game = null
-var f_small
-var f_mid
-var f_big
-var f_title
+var font
+# text sizes are whole-number multiples of the 5x7 pixel font
+var f_small = 1
+var f_mid = 2
+var f_big = 3
+var f_title = 4
 var t = 0.0
 
 func _ready():
 	game = get_node("../..")
-	var data = load("res://Fonts/DejaVuSans-Bold.ttf")
-	f_small = make_font(data, 10)
-	f_mid = make_font(data, 14)
-	f_big = make_font(data, 24)
-	f_title = make_font(data, 34)
-
-func make_font(data, size):
-	var f = DynamicFont.new()
-	f.font_data = data
-	f.size = size
-	f.use_filter = true
-	return f
+	font = preload("res://Fonts/PixelFont.gd").make()
 
 func _process(delta):
 	t += delta
 	update()
 
-func centered(font, y, text, col):
-	var w = font.get_string_size(text).x
-	draw_string(font, Vector2((rect_size.x - w) * 0.5, y), text, col)
+func text_w(text, sc):
+	return font.get_string_size(text).x * sc
 
-func shadowed(font, y, text, col):
-	var w = font.get_string_size(text).x
-	var x = (rect_size.x - w) * 0.5
-	draw_string(font, Vector2(x + 1, y + 2), text, Color(0, 0, 0, 0.5 * col.a))
-	draw_string(font, Vector2(x, y), text, col)
+func draw_text(pos, text, col, sc):
+	draw_set_transform(pos.round(), 0, Vector2(sc, sc))
+	draw_string(font, Vector2.ZERO, text, col)
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+func centered(sc, y, text, col):
+	draw_text(Vector2(floor((rect_size.x - text_w(text, sc)) * 0.5), y), text, col, sc)
+
+func shadowed(sc, y, text, col):
+	var x = floor((rect_size.x - text_w(text, sc)) * 0.5)
+	draw_text(Vector2(x, y + sc), text, Color(0, 0, 0, 0.6 * col.a), sc)
+	draw_text(Vector2(x, y), text, col, sc)
 
 func dim():
 	draw_rect(Rect2(Vector2.ZERO, rect_size), Color(0.02, 0.02, 0.06, 0.6))
@@ -61,8 +58,8 @@ func draw_powers():
 		var col = info.col
 		draw_circle(Vector2(15, y - 3), 5.0, Color(0, 0, 0, 0.4))
 		draw_circle(Vector2(15, y - 3), 4.0, col)
-		draw_string(f_small, Vector2(25, y + 2), info.name, Color(0, 0, 0, 0.6))
-		draw_string(f_small, Vector2(24, y + 1), info.name, col)
+		draw_text(Vector2(25, y + 2), info.name, Color(0, 0, 0, 0.6), f_small)
+		draw_text(Vector2(24, y + 1), info.name, col, f_small)
 		if k != "shield":
 			var frac = clamp(game.active[k] / info.dur, 0.0, 1.0)
 			var bx = 24.0
@@ -91,15 +88,15 @@ func _draw():
 			var a = 0.55 + 0.45 * sin(t * 4.0)
 			centered(f_mid, by + 86, "TAP TO START", Color(1, 1, 1, a))
 		S.PLAYING, S.PAUSED, S.OVER:
-			draw_string(f_mid, Vector2(10, 22), str(game.score), white)
+			draw_text(Vector2(10, 22), str(game.score), white, f_mid)
 			var rings = "RING %d" % (game.level + 1)
-			var w = f_small.get_string_size(rings).x
-			draw_string(f_small, Vector2(rect_size.x - w - 10, 20), rings, accent)
-			draw_string(f_small, Vector2(10, 36), "● %d" % game.coins, Color(1, 0.85, 0.3))
+			var w = text_w(rings, f_small)
+			draw_text(Vector2(rect_size.x - w - 10, 20), rings, accent, f_small)
+			draw_text(Vector2(10, 36), "● %d" % game.coins, Color(1, 0.85, 0.3), f_small)
 			var tm = "%.1fs" % game.ring_time
-			var tw = f_small.get_string_size(tm).x
+			var tw = text_w(tm, f_small)
 			var tc = soft if game.ring_time > 2.0 else Color(1, 0.4, 0.45)
-			draw_string(f_small, Vector2(rect_size.x - tw - 10, 34), tm, tc)
+			draw_text(Vector2(rect_size.x - tw - 10, 34), tm, tc, f_small)
 			draw_powers()
 			if game.state == S.PLAYING and game.level == 0 and game.ring_time > game.ring_time_max - 3.5:
 				centered(f_small, rect_size.y - 24, "Swipe up / ↑ to leap", Color(1, 1, 1, 0.8))

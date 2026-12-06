@@ -54,7 +54,8 @@ land between them, and each ring keeps one clear landing zone.
 1. Install [Godot 3.5.x](https://godotengine.org/download/3.x) (standard build, not Mono).
 2. Open `project.godot` in Godot and press **F5**.
 
-The game is portrait (260×426 logical pixels) and scales to any window size.
+The game is pixel art: it renders at 260×426 and is scaled up with hard pixel edges
+(no smoothing or antialiasing) to fit the window.
 
 ### Web build
 
@@ -75,9 +76,9 @@ Main/Game.gd        Rings, player physics, the world flip, scoring, drawing
 Main/Hud.gd         Score, timer, title, pause and game-over screens
 Main/Starfield.gd   Background that turns with the camera
 Main/Sfx.gd         Sound effects, synthesized at startup (no audio files)
-Player/runner.png   Runner sprite sheet (8 frames), exported from Runner.ase
+Player/runner.png   Pixel runner sheet (8 frames + blink row, 26px cells), drawn from Runner.ase
 Player/Runner.ase   Original Aseprite source for the runner
-Fonts/              DejaVu Sans Bold (see LICENSE-DejaVu.txt)
+Fonts/              Original 5x7 pixel font (pixel5x7.png) and PixelFont.gd, which loads it
 ```
 
 ### How the world flip works
