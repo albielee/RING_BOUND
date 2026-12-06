@@ -436,7 +436,10 @@ func update_player(delta):
 			hop_time += delta
 			v -= GRAVITY * gravity_scale(v) * delta
 			h += v * delta
-			if h > gap_dist * 0.5:
+			# Only while moving away from this ring: straight after a transfer the
+			# player is falling towards the new ring, and the new gap can be
+			# shorter than the old one, which used to trigger a second transfer.
+			if v > 0.0 and h > gap_dist * 0.5:
 				transfer()
 			elif h <= 0.0 and v < 0.0:
 				if is_solid(cur, TOP):
