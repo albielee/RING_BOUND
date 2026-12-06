@@ -17,9 +17,13 @@ you can climb.
 
 * **Gaps:** if one passes under you while you are on the ground, you fall into the ring.
 * **Spikes:** touch one and you're out.
-* **Floating spikes** (red, spiky balls) hover at coin height above some rings.
-  Don't hop into them. The ones hanging from the ring above only matter when you
-  leap, so time your leap to pass between them.
+* **Floating spikes** (red, spiky balls) hover at coin height, both above your
+  ring and hanging down from the ring above. Hop or leap into one and you're out.
+  The game checks every gap and spike you have to hop over: there is always a
+  window of at least a tenth of a second to time the hop so it misses them.
+* **Bonus rings** (gold): every 10 to 15 rings, a run of two or three slow gold
+  rings turns up with no hazards at all, just a wave of 16 coins to sweep up.
+  They give you 2 extra seconds.
 * **Timer:** the arc inside your ring is its countdown. When it runs out the ring
   crumbles, so leap before that happens.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.

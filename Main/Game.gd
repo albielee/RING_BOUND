@@ -56,6 +56,7 @@ class Ring:
 	var form = 0.0
 	var broken = false
 	var hue = 0.5
+	var bonus = false  # bonus rings: no hazards, lots of coins
 	var level = 0
 
 	func cur_spin():
@@ -115,6 +116,8 @@ var hitstop = 0.0
 var screen_flash = 0.0
 var banner_t = 0.0
 var banner_text = ""
+var next_bonus = 7      # ring number where the next bonus run starts
+var bonus_left = 0      # bonus rings still to generate in the current run
 var cam_kick = Vector2.ZERO
 var waves = []
 var muted = false
@@ -162,6 +165,8 @@ func _ready():
 
 func new_world():
 	level = 0
+	next_bonus = 6 + randi() % 4
+	bonus_left = 0
 	coin_combo = 0
 	combo_t = 0.0
 	close_set.clear()
@@ -207,12 +212,151 @@ func new_world():
 	shake = 0.0
 
 func place_next():
-	nxt = make_ring(level + 1, null)
+	var n = level + 1
+	if bonus_left == 0 and n >= next_bonus:
+		bonus_left = 2 + randi() % 2
+		next_bonus = n + bonus_left + 9 + randi() % 6
+	if bonus_left > 0:
+		bonus_left -= 1
+		nxt = make_bonus_ring(n)
+	else:
+		nxt = make_ring(n, null)
 	gap_dist = rand_range(86.0, 102.0)
 	nxt.center = Vector2(0, -(cur.radius + gap_dist + nxt.radius))
+	if cur.bonus:
+		nxt.mines.clear()  # stepping off a bonus run is never a trap
+	prune_overhead_mines()
+
+func make_bonus_ring(n):
+	# a slow, hazard-free gold ring covered in coins: a wave of them that
+	# rises from the ground to hop height and back
+	var r = Ring.new()
+	r.level = n
+	r.bonus = true
+	r.hue = 0.13
+	r.radius = rand_range(62.0, 72.0)
+	r.phase = rand_range(-PI, PI)
+	var base = min(1.3 + 0.03 * n, 2.0)
+	r.spin = base if randf() < 0.5 else -base
+	var count = 16
+	var wiggle = randf() * TAU
+	for i in range(count):
+		var a = -PI + (i + 0.5) * TAU / count
+		var hh = 12.0 + 28.0 * (0.5 + 0.5 * sin(i * TAU / 8.0 + wiggle))
+		r.orbs.append({"a": a, "h": round(hh), "kind": "coin", "taken": false})
+	return r
+
+# ------------------------------------------------------------- fairness
+
+const SIM_DT = 1.0 / 30.0
+
+func prune_overhead_mines():
+	# Floating spikes hanging from the ring above can be hit by any hop. Both rings
+	# spin on their own, so check ahead in time: whenever a gap or spike reaches
+	# the runner, at least one hop timing has to clear it without touching a
+	# floating spike. Any hanging spike that breaks that is removed.
+	if nxt.mines.empty():
+		return
+	for o in cur.orbs:
+		if o.kind == "twist" and not o.taken:
+			nxt.mines.clear()  # a twist would change the timing: keep it simple
+			return
+	var horizon = min(time_for(level) + 4.0, 12.0)
+	var steps = int(horizon / SIM_DT)
+	var cp = ring_phases(cur, steps)
+	var np = ring_phases(nxt, steps)
+	var hop = hop_heights()
+	var bad = []
+	for k in range(steps):
+		bad.append(ground_hazard(cur, TOP - cp[k]))
+	for m in nxt.mines.duplicate():
+		if not hops_fair(cp, np, bad, hop, [m]):
+			nxt.mines.erase(m)
+	while not nxt.mines.empty() and not hops_fair(cp, np, bad, hop, nxt.mines):
+		nxt.mines.pop_back()
+
+func ring_phases(r, steps):
+	var out = []
+	var ph = r.phase
+	var t = r.t
+	for _k in range(steps):
+		out.append(ph)
+		ph += (r.spin + r.osc_amp * sin(t * r.osc_freq)) * SIM_DT
+		t += SIM_DT
+	return out
+
+func hop_heights():
+	var out = []
+	var hh = 0.0
+	var vv = HOP_V
+	while true:
+		vv -= GRAVITY * gravity_scale(vv) * SIM_DT
+		hh += vv * SIM_DT
+		if hh <= 0.0:
+			break
+		out.append(hh)
+	return out
+
+func ground_hazard(r, local):
+	for g in r.gaps:
+		if abs(angdiff(local, g[0])) < g[1] - FOOT / r.radius + 0.02:
+			return true
+	for sp in r.spikes:
+		if abs(angdiff(local, sp)) < (SPIKE_HALF + FOOT) / r.radius + 0.02:
+			return true
+	return false
+
+func hops_fair(cp, np, bad, hop, mines):
+	var steps = bad.size()
+	var air = hop.size()
+	for k in range(int(0.6 / SIM_DT), steps):
+		if not bad[k] or bad[k - 1]:
+			continue
+		# a hazard arrives at step k: there must be a window of takeoff times
+		# (at least 0.1s wide, so it's humanly hittable) that clears it
+		var ok = false
+		var run = 0
+		for s in range(k - 1, max(0, k - 20) - 1, -1):
+			if bad[s]:
+				break
+			if takeoff_ok(s, np, bad, hop, mines):
+				run += 1
+				if run >= 3:
+					ok = true
+					break
+			else:
+				run = 0
+		if not ok:
+			return false
+	return true
+
+func takeoff_ok(s, np, bad, hop, mines):
+	var air = hop.size()
+	var land = s + air + 1
+	if land + 2 >= bad.size():
+		return true
+	if bad[land] or bad[land + 1] or bad[land + 2]:
+		return false
+	for j in range(air):
+		if mine_hits_at(np[s + 1 + j], hop[j], mines):
+			return false
+	return true
+
+func mine_hits_at(nphase, hh, mines):
+	var body = cur.center + Vector2(0, -(cur.radius + hh + PLAYER_H * 0.5))
+	for m in mines:
+		var a = m.a + nphase
+		var pos = nxt.center + Vector2(cos(a), sin(a)) * (nxt.radius + m.h)
+		if abs(pos.x - body.x) < MINE_R + 7.0 and abs(pos.y - body.y) < MINE_R + PLAYER_H * 0.5 + 1.0:
+			return true
+	return false
 
 func time_for(n):
 	return max(4.0, 9.0 - 0.25 * n)
+
+func ring_time_for(r):
+	# bonus rings give a little longer to sweep up their coins
+	return time_for(r.level) + (2.0 if r.bonus else 0.0)
 
 func make_ring(n, safe_local):
 	var r = Ring.new()
@@ -650,10 +794,8 @@ func check_mines():
 	if inv_t > 0.0:
 		return
 	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
-	# The ring above spins on its own, so its floating spikes only count while you
-	# leap towards it; a forced hop over a gap can never be killed by one of them.
-	var rings = [cur, nxt] if leaped else [cur]
-	for r in rings:
+	# floating spikes on the ring you're on and on the ring above both count
+	for r in [cur, nxt]:
 		if r.form < 1.0 or r.broken:
 			continue
 		for m in r.mines:
@@ -781,13 +923,17 @@ func transfer():
 		sfx.play("coin")
 	elif tally[1] > 0:
 		popup(at + Vector2(0, -10), "%d/%d COINS" % tally, Color(0.7, 0.7, 0.8))
-	ring_time_max = time_for(level)
+	ring_time_max = ring_time_for(cur)
 	ring_time = ring_time_max
 	death_reason = ""
 	place_next()
 	sfx.play("flip")
 	screen_flash = max(screen_flash, 0.06)
-	if level % 10 == 0:
+	if cur.bonus and not old.bonus:
+		banner_text = "BONUS RINGS!"
+		banner_t = 2.0
+		sfx.play("fanfare")
+	elif level % 10 == 0:
 		banner_text = "RING %d!" % level
 		banner_t = 2.0
 		sfx.play("fanfare")
