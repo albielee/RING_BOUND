@@ -25,6 +25,9 @@ const TOP = -PI / 2          # world angle of the player on the current ring
 const FLIP_TIME = 0.5
 const SWIPE_DIST = 22.0
 const SAVE_PATH = "user://ringbound.cfg"
+const MAGNET_RANGE = 85.0
+const SLOW_SCALE = 0.5
+const POWER_KINDS = ["slow", "shield", "magnet", "double", "float"]
 
 enum St { TITLE, PLAYING, PAUSED, OVER }
 enum P { GROUND, AIR, FALLING, DEAD }
@@ -108,6 +111,20 @@ var touch_start = Vector2.ZERO
 var touch_ms = 0
 var touch_leaped = false
 
+# power-ups: timed ones live in `active` (name -> seconds left, real time)
+var POWERS = {
+	"slow": {"name": "SLOW-MO", "col": Color(0.45, 0.75, 1.0), "dur": 4.0},
+	"shield": {"name": "SHIELD", "col": Color(0.35, 1.0, 0.92), "dur": 0.0},
+	"magnet": {"name": "MAGNET", "col": Color(1.0, 0.42, 0.42), "dur": 7.0},
+	"double": {"name": "x2 SCORE", "col": Color(1.0, 0.62, 0.2), "dur": 8.0},
+	"float": {"name": "FLOAT", "col": Color(0.88, 0.86, 1.0), "dur": 5.0},
+}
+var active = {}
+var shield = false
+var inv_t = 0.0
+var time_scale = 1.0
+var flyers = []
+
 func _ready():
 	randomize()
 	font_small = DynamicFont.new()
@@ -121,6 +138,11 @@ func _ready():
 
 func new_world():
 	level = 0
+	active.clear()
+	shield = false
+	inv_t = 0.0
+	time_scale = 1.0
+	flyers.clear()
 	grace = 0.0
 	ramp = 1.0
 	fresh_ring = false
@@ -228,7 +250,26 @@ func make_ring(n, safe_local):
 		if a != null:
 			occupied.append([a, 0.1])
 			r.orbs.append({"a": a, "h": 40.0, "kind": "time", "taken": false})
+	if n == 2 or (n > 2 and randf() < 0.3):
+		var a = find_slot(occupied, 0.12, 0.2)
+		if a != null:
+			occupied.append([a, 0.12])
+			var kind = pick_power()
+			r.orbs.append({"a": a, "h": 12.0 if randf() < 0.35 else 40.0, "kind": kind, "taken": false})
 	return r
+
+func pick_power():
+	# shields are the rarest; float is a little rarer than the rest
+	var weights = {"slow": 3.0, "magnet": 3.0, "double": 3.0, "float": 2.0, "shield": 1.0}
+	var total = 0.0
+	for k in weights:
+		total += weights[k]
+	var roll = randf() * total
+	for k in weights:
+		roll -= weights[k]
+		if roll <= 0.0:
+			return k
+	return "slow"
 
 func _sort_first(a, b):
 	return a[0] < b[0]
@@ -253,6 +294,8 @@ func is_solid(r, world_angle):
 		return false
 	if r.form < 1.0 and r != cur:
 		return true
+	if r == cur and active.has("float"):
+		return true
 	var local = world_angle - r.phase
 	var foot_ang = FOOT / r.radius
 	for g in r.gaps:
@@ -266,6 +309,12 @@ func _process(delta):
 	if state == St.PAUSED:
 		return
 	var playing = state == St.PLAYING
+	var real = delta
+	if playing:
+		update_powers(real)
+	var target_scale = SLOW_SCALE if active.has("slow") else 1.0
+	time_scale = lerp(time_scale, target_scale, 1.0 - exp(-10.0 * real))
+	delta *= time_scale
 	if playing:
 		update_grace(delta)
 	cur.advance(delta, playing or state == St.OVER)
@@ -274,13 +323,52 @@ func _process(delta):
 		update_timer(delta)
 		update_player(delta)
 	elif state == St.OVER:
-		over_time += delta
+		over_time += real
 		if p_state == P.FALLING:
 			fall_step(delta)
 	update_effects(delta)
-	update_camera(delta)
+	update_camera(real)
 	update_player_sprite(delta)
 	update()
+
+func update_powers(delta):
+	for k in active.keys():
+		active[k] -= delta
+		if active[k] <= 0.0:
+			active.erase(k)
+			sfx.play("power_end")
+	inv_t = max(0.0, inv_t - delta)
+	if active.has("magnet"):
+		var target = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+		for r in [cur, nxt]:
+			for o in r.orbs:
+				if not o.taken and o.kind == "coin" and r.form >= 1.0:
+					var p = orb_world_pos(r, o)
+					if p.distance_to(target) < MAGNET_RANGE:
+						o.taken = true
+						flyers.append({"p": p, "life": 1.0})
+
+func orb_world_pos(r, o):
+	var a = o.a + r.phase
+	return r.center + Vector2(cos(a), sin(a)) * (r.radius + o.h)
+
+func activate(kind, pos):
+	var info = POWERS[kind]
+	if kind == "shield":
+		shield = true
+	else:
+		active[kind] = info.dur
+	popup(pos + Vector2(0, -12), info.name + "!", info.col)
+	burst(pos, info.col, 16)
+	sfx.play("power")
+
+func use_shield(pos):
+	shield = false
+	inv_t = 0.8
+	shake = max(shake, 3.0)
+	burst(pos, POWERS["shield"].col, 20)
+	popup(pos + Vector2(0, -16), "SAVED!", POWERS["shield"].col)
+	sfx.play("shield_break")
 
 func update_grace(delta):
 	if grace > 0.0:
@@ -360,6 +448,16 @@ func fall_step(delta):
 			p_state = P.DEAD
 
 func start_fall():
+	if (shield or inv_t > 0.0) and not cur.broken:
+		if inv_t <= 0.0:
+			use_shield(player_pos())
+		p_state = P.AIR
+		h = 0.01
+		v = HOP_V * 1.05
+		hop_time = 1.0
+		leaped = true
+		squash = -0.3
+		return
 	p_state = P.FALLING
 	v = min(v, 0.0)
 	if death_reason == "":
@@ -398,7 +496,7 @@ func land():
 		do_hop()
 
 func check_spikes():
-	if cur.broken or h > SPIKE_H:
+	if cur.broken or h > SPIKE_H or inv_t > 0.0:
 		return
 	var local = TOP - cur.phase
 	var foot = FOOT * 0.8
@@ -407,6 +505,13 @@ func check_spikes():
 		if d < SPIKE_HALF + foot:
 			var top = SPIKE_H * clamp(1.0 - max(0.0, d - foot) / SPIKE_HALF, 0.0, 1.0)
 			if h < top - 1.0:
+				if shield:
+					use_shield(player_pos())
+					p_state = P.AIR
+					v = max(v, HOP_V * 0.9)
+					hop_time = 1.0
+					leaped = true
+					return
 				death_reason = "Spiked"
 				kill()
 				return
@@ -439,6 +544,8 @@ func check_orbs():
 					popup(pos + Vector2(0, -12), "+3s", Color(0.4, 1, 0.6))
 					sfx.play("time")
 					burst(pos, Color(0.4, 1, 0.6), 12)
+				_:
+					activate(o.kind, pos)
 
 func transfer():
 	# Rotate the world 180 degrees about the next ring's centre and move that
@@ -466,6 +573,8 @@ func transfer():
 		e.p = c - e.p
 		e.v = -e.v
 	for e in popups:
+		e.p = c - e.p
+	for e in flyers:
 		e.p = c - e.p
 	cam.position = c - cam.position
 	flip_from = PI if cur.spin > 0 else -PI
@@ -497,6 +606,8 @@ func kill():
 
 func game_over():
 	state = St.OVER
+	active.clear()
+	shield = false
 	over_time = 0.0
 	shake = max(shake, 4.0)
 	sfx.play("death")
@@ -507,6 +618,8 @@ func game_over():
 	save_best()
 
 func add_score(n, pos, col):
+	if active.has("double"):
+		n *= 2
 	score += n
 	popup(pos, "+" + str(n), col)
 
@@ -558,6 +671,17 @@ func update_effects(delta):
 	for e in popups:
 		e.p.y -= 22 * delta
 		e.life -= delta * 0.9
+	var target = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	for e in flyers:
+		e.p = e.p.linear_interpolate(target, 1.0 - exp(-12.0 * delta))
+		if e.p.distance_to(target) < 6.0:
+			e.life = 0.0
+			if state == St.PLAYING:
+				coins += 1
+				add_score(25, target + Vector2(0, -14), Color(1, 0.85, 0.3))
+				sfx.play("coin")
+				burst(target, Color(1, 0.85, 0.3), 5)
+	flyers = filter_alive(flyers)
 	shards = filter_alive(shards)
 	sparks = filter_alive(sparks)
 	popups = filter_alive(popups)
@@ -634,6 +758,7 @@ func update_player_sprite(delta):
 		player.modulate.a = clamp(1.0 + h / cur.radius, 0.2, 1.0)
 		player.position = feet_pos
 	elif p_state != P.DEAD:
+		player.modulate.a = 0.35 if inv_t > 0.0 and int(inv_t * 16.0) % 2 == 0 else 1.0
 		player.rotation = lerp_angle(player.rotation, lean, 1.0 - exp(-14.0 * delta))
 		player.position = feet_pos + Vector2(0, -bob)
 
@@ -746,7 +871,10 @@ func save_best():
 func _draw():
 	draw_ring(nxt, false)
 	draw_ring(cur, true)
+	draw_power_auras()
 	draw_feet()
+	for e in flyers:
+		draw_circle(e.p, ORB_R * 0.8, Color(1, 0.85, 0.3))
 	for e in shards:
 		var d = Vector2(cos(e.a), sin(e.a)) * e.len * 0.5
 		var c = e.col
@@ -761,6 +889,66 @@ func _draw():
 		c.a = clamp(e.life * 1.5, 0, 1)
 		var w = font_small.get_string_size(e.text).x
 		draw_string(font_small, e.p - Vector2(w * 0.5, 0), e.text, c)
+
+func draw_power_auras():
+	if not player.visible or p_state == P.DEAD:
+		return
+	var t = OS.get_ticks_msec() * 0.001
+	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	if active.has("magnet"):
+		var mc = POWERS["magnet"].col
+		for i in range(6):
+			var a0 = t * 1.5 + i * TAU / 6.0
+			draw_arc(body, MAGNET_RANGE, a0, a0 + 0.5, 6, Color(mc.r, mc.g, mc.b, 0.25), 1.5, true)
+	if active.has("float"):
+		var fc = POWERS["float"].col
+		# light bridges over the current ring's gaps
+		for g in cur.gaps:
+			var a0 = g[0] - g[1] + cur.phase
+			var a1 = g[0] + g[1] + cur.phase
+			var steps = 6
+			for j in range(steps):
+				var aa = lerp(a0, a1, (j + 0.5) / steps)
+				draw_circle(cur.center + Vector2(cos(aa), sin(aa)) * cur.radius, 1.6,
+					Color(fc.r, fc.g, fc.b, 0.6 + 0.3 * sin(t * 8.0 + j)))
+		var fp = player_pos()
+		draw_set_transform(fp, 0, Vector2(1.0, 0.35))
+		draw_circle(Vector2.ZERO, 9.0, Color(fc.r, fc.g, fc.b, 0.25 + 0.1 * sin(t * 10.0)))
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	if shield:
+		var sc = POWERS["shield"].col
+		var rr = 17.0 + sin(t * 5.0) * 0.8
+		draw_circle(body, rr, Color(sc.r, sc.g, sc.b, 0.10))
+		draw_arc(body, rr, 0, TAU, 32, Color(sc.r, sc.g, sc.b, 0.7), 1.5, true)
+		draw_arc(body, rr - 4.0, -2.4, -1.6, 6, Color(1, 1, 1, 0.6), 1.5, true)
+
+func draw_power_icon(kind, p, k, t):
+	var info = POWERS[kind]
+	var pc = info.col
+	var white = Color(1, 1, 1, k)
+	var dark = Color(0.08, 0.09, 0.18, k)
+	draw_circle(p, ORB_R * 2.2 * (1.0 + 0.15 * sin(t * 6.0)), Color(pc.r, pc.g, pc.b, 0.2 * k))
+	draw_circle(p, ORB_R * 1.25, Color(pc.r, pc.g, pc.b, k))
+	match kind:
+		"slow":
+			draw_colored_polygon(PoolVector2Array([p + Vector2(-2.6, -3.2), p + Vector2(2.6, -3.2), p]), dark)
+			draw_colored_polygon(PoolVector2Array([p + Vector2(-2.6, 3.2), p + Vector2(2.6, 3.2), p]), dark)
+		"shield":
+			draw_arc(p, ORB_R * 0.75, 0, TAU, 14, dark, 1.4, true)
+			draw_circle(p + Vector2(-1.2, -1.2), 1.0, white)
+		"magnet":
+			draw_arc(p + Vector2(0, 0.4), 2.6, 0, PI, 8, dark, 1.8, true)
+			draw_line(p + Vector2(-2.6, 0.4), p + Vector2(-2.6, -2.8), dark, 1.8)
+			draw_line(p + Vector2(2.6, 0.4), p + Vector2(2.6, -2.8), dark, 1.8)
+		"double":
+			draw_set_transform(p, 0, Vector2(0.62, 0.62))
+			var tw = font_small.get_string_size("x2").x
+			draw_string(font_small, Vector2(-tw * 0.5, 3.5), "x2", dark)
+			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		"float":
+			for yy in [-1.6, 1.4]:
+				draw_line(p + Vector2(-2.6, yy + 1.4), p + Vector2(0, yy - 1.2), dark, 1.4, true)
+				draw_line(p + Vector2(0, yy - 1.2), p + Vector2(2.6, yy + 1.4), dark, 1.4, true)
 
 func draw_ring(r, is_cur):
 	if r.broken:
@@ -835,6 +1023,8 @@ func draw_ring(r, is_cur):
 				draw_circle(p, ORB_R, Color(0.4, 1, 0.6, k))
 				draw_line(p, p + Vector2(0, -3), Color(0.05, 0.2, 0.1, k), 1.3)
 				draw_line(p, p + Vector2(2.2, 0), Color(0.05, 0.2, 0.1, k), 1.3)
+			_:
+				draw_power_icon(o.kind, p, k, r.t)
 
 	# countdown arc on the current ring (fixed to the screen, like a clock)
 	if is_cur and state != St.TITLE:

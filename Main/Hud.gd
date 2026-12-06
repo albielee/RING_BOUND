@@ -40,6 +40,36 @@ func shadowed(font, y, text, col):
 func dim():
 	draw_rect(Rect2(Vector2.ZERO, rect_size), Color(0.02, 0.02, 0.06, 0.6))
 
+func draw_powers():
+	# slow-motion tint around the screen edges
+	if game.time_scale < 0.95:
+		var k = (1.0 - game.time_scale) / (1.0 - game.SLOW_SCALE)
+		var c = Color(0.35, 0.6, 1.0, 0.10 * k)
+		draw_rect(Rect2(Vector2.ZERO, rect_size), Color(0.3, 0.5, 1.0, 0.05 * k))
+		for i in range(4):
+			var m = 3.0 + i * 3.0
+			draw_rect(Rect2(Vector2(m, m), rect_size - Vector2(m, m) * 2.0), c, false, 3.0)
+	# list of active power-ups with draining bars
+	var y = 50.0
+	var names = []
+	if game.shield:
+		names.append("shield")
+	for k in game.active.keys():
+		names.append(k)
+	for k in names:
+		var info = game.POWERS[k]
+		var col = info.col
+		draw_circle(Vector2(15, y - 3), 5.0, Color(0, 0, 0, 0.4))
+		draw_circle(Vector2(15, y - 3), 4.0, col)
+		draw_string(f_small, Vector2(25, y + 2), info.name, Color(0, 0, 0, 0.6))
+		draw_string(f_small, Vector2(24, y + 1), info.name, col)
+		if k != "shield":
+			var frac = clamp(game.active[k] / info.dur, 0.0, 1.0)
+			var bx = 24.0
+			draw_rect(Rect2(Vector2(bx, y + 4), Vector2(56, 2.5)), Color(1, 1, 1, 0.15))
+			draw_rect(Rect2(Vector2(bx, y + 4), Vector2(56 * frac, 2.5)), col)
+		y += 17.0
+
 func _draw():
 	var S = game.St
 	var white = Color(1, 1, 1)
@@ -70,6 +100,7 @@ func _draw():
 			var tw = f_small.get_string_size(tm).x
 			var tc = soft if game.ring_time > 2.0 else Color(1, 0.4, 0.45)
 			draw_string(f_small, Vector2(rect_size.x - tw - 10, 34), tm, tc)
+			draw_powers()
 			if game.state == S.PLAYING and game.level == 0 and game.ring_time > game.ring_time_max - 3.5:
 				centered(f_small, rect_size.y - 24, "Swipe up / ↑ to leap", Color(1, 1, 1, 0.8))
 			if game.state == S.PAUSED:

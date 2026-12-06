@@ -25,6 +25,9 @@ func _ready():
 	streams["fall"] = sweep(700.0, 120.0, 0.45, "triangle", 0.4)
 	streams["crumble"] = noise_hit(0.4, 0.4)
 	streams["death"] = sweep(520.0, 70.0, 0.5, "square", 0.25)
+	streams["power"] = concat([tone(523.0, 0.05, "square", 0.2), tone(659.0, 0.05, "square", 0.2), tone(784.0, 0.05, "square", 0.2), tone(1047.0, 0.12, "square", 0.2)])
+	streams["power_end"] = concat([tone(784.0, 0.06, "triangle", 0.35), tone(523.0, 0.12, "triangle", 0.35)])
+	streams["shield_break"] = concat([tone(1200.0, 0.04, "square", 0.2), tone(900.0, 0.04, "square", 0.2), tone(600.0, 0.1, "square", 0.2)])
 	streams["start"] = concat([tone(523.0, 0.07, "square", 0.2), tone(784.0, 0.1, "square", 0.2)])
 
 func play(name):
