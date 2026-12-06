@@ -1,0 +1,757 @@
+extends Node2D
+# Ring Bound: the core game.
+#
+# The world is kept in a canonical frame: the ring the player stands on is
+# always centred on the origin, the player always sits on its top, and the
+# next ring always floats directly above it. When the player leaps past the
+# midpoint between the two rings, the whole world is rotated 180 degrees
+# around the next ring (so its underside becomes its top) and the camera is
+# given the opposite rotation, then eased back. That is the "world flip".
+
+const GRAVITY = 1100.0
+const HOP_V = 255.0          # apex ~30px: never enough to reach the next ring
+const LEAP_V = 400.0         # apex well past the midpoint between rings
+const LEAP_UPGRADE_WINDOW = 0.18
+const COYOTE_TIME = 0.06
+const HOP_BUFFER_TIME = 0.12
+const FOOT = 5.0             # half width of the player's feet
+const PLAYER_H = 22.0
+const SPIKE_H = 12.0
+const SPIKE_HALF = 7.0
+const ORB_R = 5.0
+const TOP = -PI / 2          # world angle of the player on the current ring
+const FLIP_TIME = 0.5
+const SWIPE_DIST = 22.0
+const SAVE_PATH = "user://ringbound.cfg"
+
+enum St { TITLE, PLAYING, PAUSED, OVER }
+enum P { GROUND, AIR, FALLING, DEAD }
+
+class Ring:
+	var center = Vector2.ZERO
+	var radius = 64.0
+	var phase = 0.0
+	var spin = 1.4
+	var osc_amp = 0.0
+	var osc_freq = 0.0
+	var t = 0.0
+	var gaps = []     # [local_angle, half_width]
+	var spikes = []   # local angles
+	var orbs = []     # {a, h, kind, taken}
+	var form = 0.0
+	var broken = false
+	var hue = 0.5
+	var level = 0
+
+	func cur_spin():
+		return spin + osc_amp * sin(t * osc_freq)
+
+	func advance(delta, spinning):
+		t += delta
+		if spinning:
+			phase = wrapf(phase + cur_spin() * delta, -PI, PI)
+		form = min(1.0, form + delta * 2.5)
+
+onready var cam = $Camera
+onready var player = $Player
+onready var sfx = $Sfx
+
+var font_small
+var state = St.TITLE
+var cur = null
+var nxt = null
+var gap_dist = 80.0
+var level = 0
+var score = 0
+var coins = 0
+var best = 0
+var best_rings = 0
+var new_best = false
+var ring_time = 0.0
+var ring_time_max = 1.0
+var tick_acc = 0.0
+
+# player
+var p_state = P.GROUND
+var h = 0.0
+var v = 0.0
+var coyote = 0.0
+var hop_time = 0.0
+var leaped = false
+var hop_buffer = 0.0
+var squash = 0.0
+var anim_t = 0.0
+var death_reason = ""
+var over_time = 0.0
+
+# camera
+var flip_t = 1.0
+var flip_from = 0.0
+var shake = 0.0
+
+# effects (all in world space, rebased on every flip)
+var shards = []
+var sparks = []
+var popups = []
+
+# touch
+var touch_start = Vector2.ZERO
+var touch_ms = 0
+var touch_leaped = false
+
+func _ready():
+	randomize()
+	font_small = DynamicFont.new()
+	font_small.font_data = load("res://Fonts/DejaVuSans-Bold.ttf")
+	font_small.size = 9
+	load_best()
+	new_world()
+	state = St.TITLE
+
+# ------------------------------------------------------------------ world
+
+func new_world():
+	level = 0
+	score = 0
+	coins = 0
+	new_best = false
+	shards.clear()
+	sparks.clear()
+	popups.clear()
+	cur = make_ring(0, TOP)
+	cur.phase = 0.0
+	cur.form = 1.0
+	place_next()
+	nxt.form = 1.0
+	ring_time_max = time_for(0)
+	ring_time = ring_time_max
+	p_state = P.GROUND
+	h = 0.0
+	v = 0.0
+	leaped = false
+	hop_buffer = 0.0
+	player.visible = true
+	player.modulate = Color(1, 1, 1, 1)
+	player.rotation = 0
+	flip_t = 1.0
+	cam.rotation = 0
+	cam.position = cam_target()
+	shake = 0.0
+
+func place_next():
+	nxt = make_ring(level + 1, null)
+	gap_dist = rand_range(70.0, 90.0)
+	nxt.center = Vector2(0, -(cur.radius + gap_dist + nxt.radius))
+
+func time_for(n):
+	return max(4.0, 9.0 - 0.25 * n)
+
+func make_ring(n, safe_local):
+	var r = Ring.new()
+	r.level = n
+	r.hue = fmod(0.52 + n * 0.083, 1.0)
+	r.radius = rand_range(58.0, 72.0)
+	r.phase = rand_range(-PI, PI)
+	var base = min(1.35 + 0.06 * n, 2.8)
+	r.spin = base if randf() < 0.5 else -base
+	if n >= 5 and randf() < 0.35:
+		r.osc_amp = min(0.4 * base, base - 1.3) * sign(r.spin)
+		r.osc_freq = rand_range(1.2, 2.2)
+	var smin = abs(r.spin) - abs(r.osc_amp)
+	var smax = abs(r.spin) + abs(r.osc_amp)
+	var air = 2.0 * HOP_V / GRAVITY
+	var foot_ang = FOOT / r.radius
+	var spacing = max(0.42, smax * 0.38)
+	var occupied = []
+	if safe_local != null:
+		occupied.append([safe_local, 1.4 if n == 0 else 0.9])
+	else:
+		# every ring keeps one clear landing zone, so a safe leap always exists
+		occupied.append([rand_range(-PI, PI), 0.35 + smax * 0.15])
+
+	# gaps: always narrow enough to clear with a single hop at the slowest spin
+	var ng = int(clamp(1 + n / 3, 1, 3))
+	var hw_max = (smin * air * 0.8 - 2.0 * foot_ang) * 0.5
+	var hw_min = foot_ang + 0.05
+	for _i in range(ng):
+		if hw_max <= hw_min:
+			break
+		var hw = rand_range(lerp(hw_min, hw_max, min(0.3 + n * 0.04, 0.9)), hw_max)
+		var a = find_slot(occupied, hw, spacing)
+		if a == null:
+			break
+		occupied.append([a, hw])
+		r.gaps.append([a, hw])
+	r.gaps.sort_custom(self, "_sort_first")
+
+	# spikes
+	var ns = int(clamp(n / 2 + (1 if n < 2 else 0), 0, 5))
+	var sh = SPIKE_HALF / r.radius
+	for _i in range(ns):
+		var a = find_slot(occupied, sh, spacing)
+		if a == null:
+			break
+		occupied.append([a, sh])
+		r.spikes.append(a)
+
+	# coins: some above spikes (hop to grab), some on the ground, some floating
+	for s in r.spikes:
+		if randf() < 0.6:
+			r.orbs.append({"a": s, "h": 40.0, "kind": "coin", "taken": false})
+	var extra = 1 + randi() % 2
+	for _i in range(extra):
+		var a = find_slot(occupied, 0.1, 0.1)
+		if a == null:
+			break
+		occupied.append([a, 0.1])
+		r.orbs.append({"a": a, "h": 12.0 if randf() < 0.5 else 40.0, "kind": "coin", "taken": false})
+	# power orbs
+	if n >= 3 and randf() < 0.22:
+		var a = find_slot(occupied, 0.1, 0.2)
+		if a != null:
+			occupied.append([a, 0.1])
+			r.orbs.append({"a": a, "h": 40.0, "kind": "twist", "taken": false})
+	if n >= 4 and randf() < 0.25:
+		var a = find_slot(occupied, 0.1, 0.2)
+		if a != null:
+			occupied.append([a, 0.1])
+			r.orbs.append({"a": a, "h": 40.0, "kind": "time", "taken": false})
+	return r
+
+func _sort_first(a, b):
+	return a[0] < b[0]
+
+func find_slot(occupied, half, spacing):
+	for _try in range(40):
+		var a = rand_range(-PI, PI)
+		var ok = true
+		for o in occupied:
+			if abs(angdiff(a, o[0])) < o[1] + half + spacing:
+				ok = false
+				break
+		if ok:
+			return a
+	return null
+
+static func angdiff(a, b):
+	return wrapf(a - b, -PI, PI)
+
+func is_solid(r, world_angle):
+	if r.broken:
+		return false
+	if r.form < 1.0 and r != cur:
+		return true
+	var local = world_angle - r.phase
+	var foot_ang = FOOT / r.radius
+	for g in r.gaps:
+		if abs(angdiff(local, g[0])) < g[1] - foot_ang:
+			return false
+	return true
+
+# ------------------------------------------------------------------ loop
+
+func _process(delta):
+	if state == St.PAUSED:
+		return
+	var playing = state == St.PLAYING
+	cur.advance(delta, playing or state == St.OVER)
+	nxt.advance(delta, true)
+	if playing:
+		update_timer(delta)
+		update_player(delta)
+	elif state == St.OVER:
+		over_time += delta
+		if p_state == P.FALLING:
+			fall_step(delta)
+	update_effects(delta)
+	update_camera(delta)
+	update_player_sprite(delta)
+	update()
+
+func update_timer(delta):
+	if cur.broken:
+		return
+	ring_time -= delta
+	if ring_time < 2.0:
+		tick_acc += delta
+		if tick_acc > 0.33:
+			tick_acc = 0.0
+			sfx.play("tick")
+	if ring_time <= 0.0:
+		ring_time = 0.0
+		shatter(cur)
+		cur.broken = true
+		death_reason = "The ring crumbled"
+		sfx.play("crumble")
+
+func update_player(delta):
+	hop_buffer = max(0.0, hop_buffer - delta)
+	match p_state:
+		P.GROUND:
+			h = 0.0
+			v = 0.0
+			if is_solid(cur, TOP):
+				coyote = 0.0
+				if hop_buffer > 0.0:
+					hop_buffer = 0.0
+					do_hop()
+			else:
+				coyote += delta
+				if coyote > COYOTE_TIME:
+					start_fall()
+		P.AIR:
+			hop_time += delta
+			v -= GRAVITY * delta
+			h += v * delta
+			if h > gap_dist * 0.5:
+				transfer()
+			elif h <= 0.0 and v < 0.0:
+				if is_solid(cur, TOP):
+					land()
+				else:
+					start_fall()
+		P.FALLING:
+			fall_step(delta)
+			return
+		P.DEAD:
+			return
+	check_spikes()
+	check_orbs()
+
+func fall_step(delta):
+	v -= GRAVITY * 0.6 * delta
+	h += v * delta
+	player.rotation += delta * 6.0
+	if h < -cur.radius * 0.85:
+		h = -cur.radius * 0.85
+		if p_state != P.DEAD:
+			player.visible = false
+			burst(player_pos(), Color(1, 1, 1), 14)
+			if state == St.PLAYING:
+				game_over()
+			p_state = P.DEAD
+
+func start_fall():
+	p_state = P.FALLING
+	v = min(v, 0.0)
+	if death_reason == "":
+		death_reason = "Fell through a gap"
+	sfx.play("fall")
+
+func do_hop():
+	p_state = P.AIR
+	v = HOP_V
+	hop_time = 0.0
+	leaped = false
+	squash = -0.25
+	sfx.play("hop")
+
+func do_leap():
+	p_state = P.AIR
+	v = LEAP_V
+	hop_time = 0.0
+	leaped = true
+	squash = -0.4
+	sfx.play("leap")
+
+func land():
+	p_state = P.GROUND
+	h = 0.0
+	v = 0.0
+	coyote = 0.0
+	squash = 0.3
+	sfx.play("land")
+	if hop_buffer > 0.0:
+		hop_buffer = 0.0
+		do_hop()
+
+func check_spikes():
+	if cur.broken or h > SPIKE_H:
+		return
+	var local = TOP - cur.phase
+	var foot = FOOT * 0.8
+	for s in cur.spikes:
+		var d = abs(angdiff(local, s)) * cur.radius
+		if d < SPIKE_HALF + foot:
+			var top = SPIKE_H * clamp(1.0 - max(0.0, d - foot) / SPIKE_HALF, 0.0, 1.0)
+			if h < top - 1.0:
+				death_reason = "Spiked"
+				kill()
+				return
+
+func check_orbs():
+	var local = TOP - cur.phase
+	for o in cur.orbs:
+		if o.taken:
+			continue
+		var d = abs(angdiff(local, o.a)) * cur.radius
+		if d < ORB_R + 6.0 and abs((h + PLAYER_H * 0.5) - o.h) < ORB_R + PLAYER_H * 0.5:
+			o.taken = true
+			var pos = cur.center + Vector2(cos(TOP), sin(TOP)) * (cur.radius + o.h)
+			match o.kind:
+				"coin":
+					coins += 1
+					add_score(25, pos, Color(1, 0.85, 0.3))
+					sfx.play("coin")
+					burst(pos, Color(1, 0.85, 0.3), 8)
+				"twist":
+					cur.spin = -cur.spin
+					cur.osc_amp = -cur.osc_amp
+					add_score(50, pos, Color(0.8, 0.5, 1))
+					popup(pos + Vector2(0, -12), "TWIST!", Color(0.8, 0.5, 1))
+					sfx.play("twist")
+					burst(pos, Color(0.8, 0.5, 1), 12)
+				"time":
+					ring_time = min(ring_time + 3.0, ring_time_max + 3.0)
+					add_score(50, pos, Color(0.4, 1, 0.6))
+					popup(pos + Vector2(0, -12), "+3s", Color(0.4, 1, 0.6))
+					sfx.play("time")
+					burst(pos, Color(0.4, 1, 0.6), 12)
+
+func transfer():
+	# Rotate the world 180 degrees about the next ring's centre and move that
+	# centre to the origin: p' = c - p. The camera gets the same transform
+	# plus a half turn, so nothing visibly jumps; then it eases back upright.
+	var c = nxt.center
+	var old = cur
+	var bonus = int(ring_time * 10.0)
+	cur = nxt
+	cur.center = Vector2.ZERO
+	cur.phase = wrapf(cur.phase + PI, -PI, PI)
+	cur.form = 1.0
+	old.center = c
+	old.phase = wrapf(old.phase + PI, -PI, PI)
+	h = gap_dist - h
+	v = -v
+	for e in shards:
+		e.p = c - e.p
+		e.v = -e.v
+	for e in sparks:
+		e.p = c - e.p
+		e.v = -e.v
+	for e in popups:
+		e.p = c - e.p
+	cam.position = c - cam.position
+	flip_from = PI if cur.spin > 0 else -PI
+	cam.rotation = flip_from
+	flip_t = 0.0
+
+	if not old.broken:
+		shatter(old)
+	level += 1
+	if not old.broken:
+		add_score(100 + bonus, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
+	else:
+		add_score(100, Vector2(0, -cur.radius - 34), Color(0.6, 0.95, 1))
+	ring_time_max = time_for(level)
+	ring_time = ring_time_max
+	death_reason = ""
+	place_next()
+	sfx.play("flip")
+
+func kill():
+	if p_state == P.DEAD:
+		return
+	p_state = P.DEAD
+	player.visible = false
+	burst(player_pos(), Color(1, 0.35, 0.45), 22)
+	burst(player_pos(), Color(1, 1, 1), 10)
+	shake = 7.0
+	game_over()
+
+func game_over():
+	state = St.OVER
+	over_time = 0.0
+	shake = max(shake, 4.0)
+	sfx.play("death")
+	if score > best:
+		best = score
+		new_best = true
+	best_rings = max(best_rings, level)
+	save_best()
+
+func add_score(n, pos, col):
+	score += n
+	popup(pos, "+" + str(n), col)
+
+# ------------------------------------------------------------------ effects
+
+func shatter(r):
+	var n = 28
+	var col = Color.from_hsv(r.hue, 0.55, 1.0)
+	for i in range(n):
+		var a = TAU * (i + 0.5) / n
+		var local = a - r.phase
+		var in_gap = false
+		for g in r.gaps:
+			if abs(angdiff(local, g[0])) < g[1]:
+				in_gap = true
+		if in_gap:
+			continue
+		var dir = Vector2(cos(a), sin(a))
+		shards.append({
+			"p": r.center + dir * r.radius,
+			"v": dir * rand_range(30, 110) + Vector2(rand_range(-30, 30), rand_range(-30, 30)),
+			"a": a + PI / 2, "av": rand_range(-6, 6),
+			"len": TAU * r.radius / n * 0.85, "life": 1.0, "col": col})
+	for s in r.spikes:
+		var a = s + r.phase
+		var dir = Vector2(cos(a), sin(a))
+		sparks.append({"p": r.center + dir * r.radius, "v": dir * 80, "life": 0.8,
+			"col": Color(1, 0.35, 0.45)})
+
+func burst(pos, col, n):
+	for _i in range(n):
+		var a = rand_range(0, TAU)
+		sparks.append({"p": pos, "v": Vector2(cos(a), sin(a)) * rand_range(40, 160),
+			"life": rand_range(0.4, 0.8), "col": col})
+
+func popup(pos, text, col):
+	popups.append({"p": pos, "text": text, "life": 1.0, "col": col})
+
+func update_effects(delta):
+	for e in shards:
+		e.p += e.v * delta
+		e.v *= 0.98
+		e.a += e.av * delta
+		e.life -= delta * 0.9
+	for e in sparks:
+		e.p += e.v * delta
+		e.v *= 0.92
+		e.life -= delta
+	for e in popups:
+		e.p.y -= 22 * delta
+		e.life -= delta * 0.9
+	shards = filter_alive(shards)
+	sparks = filter_alive(sparks)
+	popups = filter_alive(popups)
+
+func filter_alive(list):
+	var out = []
+	for e in list:
+		if e.life > 0.0:
+			out.append(e)
+	return out
+
+func cam_target():
+	return Vector2(0, -(cur.radius + gap_dist * 0.5) + 10)
+
+func update_camera(delta):
+	cam.position = cam.position.linear_interpolate(cam_target(), 1.0 - exp(-7.0 * delta))
+	if flip_t < 1.0:
+		flip_t = min(1.0, flip_t + delta / FLIP_TIME)
+		var k = 1.0 - pow(1.0 - flip_t, 3)
+		cam.rotation = lerp(flip_from, 0.0, k)
+	shake = max(0.0, shake - delta * 14.0)
+	cam.offset = Vector2(rand_range(-1, 1), rand_range(-1, 1)) * shake
+
+func player_pos():
+	return cur.center + Vector2(0, -(cur.radius + h))
+
+func update_player_sprite(delta):
+	player.position = player_pos()
+	squash = lerp(squash, 0.0, 1.0 - exp(-12.0 * delta))
+	var base = 0.38
+	player.scale = Vector2(base * (1.0 + squash * 0.6), base * (1.0 - squash))
+	player.flip_h = cur.cur_spin() > 0
+	if p_state == P.GROUND and state == St.PLAYING:
+		anim_t += delta * (6.0 + abs(cur.cur_spin()) * 3.0)
+		player.frame = int(anim_t) % 8
+	elif p_state == P.GROUND:
+		anim_t += delta * 5.0
+		player.frame = int(anim_t) % 8
+	elif p_state == P.AIR:
+		player.frame = 0 if v > 0 else 3
+	if p_state != P.FALLING and p_state != P.DEAD:
+		player.rotation = 0
+	if p_state == P.FALLING:
+		player.modulate.a = clamp(1.0 + h / cur.radius, 0.2, 1.0)
+
+# ------------------------------------------------------------------ input
+
+func _unhandled_input(e):
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			touch_start = e.position
+			touch_ms = OS.get_ticks_msec()
+			touch_leaped = false
+			press_hop()
+		return
+	if e is InputEventScreenDrag:
+		if not touch_leaped and OS.get_ticks_msec() - touch_ms < 350:
+			if touch_start.y - e.position.y > SWIPE_DIST:
+				touch_leaped = true
+				press_leap()
+		return
+	if e.is_action_pressed("pause"):
+		toggle_pause()
+	elif e.is_action_pressed("hop"):
+		press_hop()
+	elif e.is_action_pressed("leap"):
+		press_leap()
+
+func press_hop():
+	match state:
+		St.TITLE:
+			start_game()
+		St.PAUSED:
+			toggle_pause()
+		St.OVER:
+			if over_time > 0.6:
+				new_world()
+				start_game()
+		St.PLAYING:
+			if p_state == P.GROUND:
+				do_hop()
+			elif p_state == P.AIR:
+				hop_buffer = HOP_BUFFER_TIME
+
+func press_leap():
+	match state:
+		St.PLAYING:
+			if p_state == P.GROUND:
+				do_leap()
+			elif p_state == P.AIR and not leaped and hop_time < LEAP_UPGRADE_WINDOW and v > 0:
+				# a swipe that started as a tap: upgrade the hop to a leap
+				v += LEAP_V - HOP_V
+				leaped = true
+				hop_buffer = 0.0
+				squash = -0.4
+				sfx.play("leap")
+		_:
+			press_hop()
+
+func start_game():
+	state = St.PLAYING
+	ring_time_max = time_for(0)
+	ring_time = ring_time_max
+	death_reason = ""
+	sfx.play("start")
+
+func toggle_pause():
+	if state == St.PLAYING:
+		state = St.PAUSED
+	elif state == St.PAUSED:
+		state = St.PLAYING
+
+func _notification(what):
+	if what == MainLoop.NOTIFICATION_WM_FOCUS_OUT and state == St.PLAYING:
+		state = St.PAUSED
+
+# ------------------------------------------------------------------ save
+
+func load_best():
+	var cfg = ConfigFile.new()
+	if cfg.load(SAVE_PATH) == OK:
+		best = int(cfg.get_value("score", "best", 0))
+		best_rings = int(cfg.get_value("score", "best_rings", 0))
+
+func save_best():
+	var cfg = ConfigFile.new()
+	cfg.set_value("score", "best", best)
+	cfg.set_value("score", "best_rings", best_rings)
+	cfg.save(SAVE_PATH)
+
+# ------------------------------------------------------------------ drawing
+
+func _draw():
+	draw_ring(nxt, false)
+	draw_ring(cur, true)
+	for e in shards:
+		var d = Vector2(cos(e.a), sin(e.a)) * e.len * 0.5
+		var c = e.col
+		c.a = clamp(e.life, 0, 1)
+		draw_line(e.p - d, e.p + d, c, 3.0, true)
+	for e in sparks:
+		var c = e.col
+		c.a = clamp(e.life * 1.5, 0, 1)
+		draw_circle(e.p, 1.6, c)
+	for e in popups:
+		var c = e.col
+		c.a = clamp(e.life * 1.5, 0, 1)
+		var w = font_small.get_string_size(e.text).x
+		draw_string(font_small, e.p - Vector2(w * 0.5, 0), e.text, c)
+
+func draw_ring(r, is_cur):
+	if r.broken:
+		return
+	var k = r.form
+	var ease_k = 1.0 - pow(1.0 - k, 3)
+	var R = r.radius * (0.4 + 0.6 * ease_k)
+	var c = r.center
+	var col = Color.from_hsv(r.hue, 0.55, 1.0, k)
+	var faint = Color(col.r, col.g, col.b, 0.16 * k)
+	var glow = Color(col.r, col.g, col.b, 0.18 * k)
+
+	# hub and spokes make the spin readable
+	draw_circle(c, 4.0, faint)
+	for i in range(3):
+		var a = r.phase + i * TAU / 3.0
+		var d = Vector2(cos(a), sin(a))
+		draw_line(c + d * 7.0, c + d * (R - 12.0), faint, 2.0, true)
+
+	# solid arcs between gaps
+	if r.gaps.empty():
+		draw_arc(c, R, 0, TAU, 72, glow, 8.0, true)
+		draw_arc(c, R, 0, TAU, 72, col, 3.0, true)
+	else:
+		var n = r.gaps.size()
+		for i in range(n):
+			var g = r.gaps[i]
+			var g2 = r.gaps[(i + 1) % n]
+			var a0 = g[0] + g[1]
+			var a1 = g2[0] - g2[1]
+			if i == n - 1:
+				a1 += TAU
+			if a1 <= a0:
+				continue
+			var pts = int(max(4, (a1 - a0) / TAU * 72))
+			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, glow, 8.0, true)
+			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, col, 3.0, true)
+			for a in [a0, a1]:
+				draw_circle(c + Vector2(cos(a + r.phase), sin(a + r.phase)) * R, 2.2, col)
+
+	# spikes
+	var spike_col = Color(1, 0.33, 0.43, k)
+	for s in r.spikes:
+		var a = s + r.phase
+		var d = Vector2(cos(a), sin(a))
+		var tn = Vector2(-d.y, d.x)
+		var pts = PoolVector2Array([
+			c + d * (R - 1) + tn * SPIKE_HALF,
+			c + d * (R + SPIKE_H * ease_k),
+			c + d * (R - 1) - tn * SPIKE_HALF])
+		draw_colored_polygon(pts, spike_col)
+
+	# orbs
+	var pulse = 1.0 + 0.15 * sin(r.t * 6.0)
+	for o in r.orbs:
+		if o.taken:
+			continue
+		var a = o.a + r.phase
+		var d = Vector2(cos(a), sin(a))
+		var p = c + d * (R + o.h * ease_k)
+		match o.kind:
+			"coin":
+				draw_circle(p, ORB_R * 1.6 * pulse, Color(1, 0.85, 0.3, 0.15 * k))
+				draw_circle(p, ORB_R * 0.8, Color(1, 0.85, 0.3, k))
+				draw_circle(p + Vector2(-1, -1), 1.2, Color(1, 1, 0.9, k))
+			"twist":
+				draw_circle(p, ORB_R * 1.9 * pulse, Color(0.75, 0.45, 1, 0.18 * k))
+				draw_circle(p, ORB_R, Color(0.75, 0.45, 1, k))
+				draw_arc(p, ORB_R * 0.55, r.t * 4.0, r.t * 4.0 + PI * 1.4, 10, Color(1, 1, 1, k), 1.3, true)
+			"time":
+				draw_circle(p, ORB_R * 1.9 * pulse, Color(0.4, 1, 0.6, 0.18 * k))
+				draw_circle(p, ORB_R, Color(0.4, 1, 0.6, k))
+				draw_line(p, p + Vector2(0, -3), Color(0.05, 0.2, 0.1, k), 1.3)
+				draw_line(p, p + Vector2(2.2, 0), Color(0.05, 0.2, 0.1, k), 1.3)
+
+	# countdown arc on the current ring (fixed to the screen, like a clock)
+	if is_cur and state != St.TITLE:
+		var frac = clamp(ring_time / ring_time_max, 0.0, 1.0)
+		var tc = Color(1, 0.3, 0.35).linear_interpolate(Color(col.r, col.g, col.b), clamp(frac * 2.0, 0, 1))
+		if ring_time < 2.0 and int(ring_time * 6.0) % 2 == 0:
+			tc = Color(1, 1, 1)
+		tc.a = 0.85
+		if frac > 0.0:
+			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0, true)
