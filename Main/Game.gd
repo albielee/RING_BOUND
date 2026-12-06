@@ -10,14 +10,14 @@ extends Node2D
 
 const GRAVITY = 1100.0
 const HOP_V = 285.0          # apex ~37px: never enough to reach the next ring
-const GRACE_TIME = 0.8       # after landing on a new ring: no spin, no countdown
+const SETTLE_TIME = 1.2      # after landing on a new ring: it holds still, the countdown
+                             # waits and leaping is locked, all ending at the same moment
 const SPIN_RAMP_TIME = 0.4   # then the spin eases back up to full speed
 const LEAP_V = 400.0         # apex well past the midpoint between rings
 const APEX_BAND = 80.0       # below this vertical speed the jump "hangs"...
 const APEX_GRAVITY = 0.55    # ...with lighter gravity
 const FALL_GRAVITY = 1.3     # and falls back faster than it rose
 const HOP_AIR = 0.6          # hop airtime with the curve above (for fair ring layout)
-const LEAP_COOLDOWN = 1.6    # seconds after landing on a new ring before you can leap again
 const TRAIL_LEN = 7
 const LEAP_UPGRADE_WINDOW = 0.18
 const COYOTE_TIME = 0.06
@@ -99,7 +99,6 @@ var anim_t = 0.0
 var run_phase = 0.0
 var blink_t = 2.0
 var dust_t = 0.0
-var leap_cd = 0.0
 var ready_flash = 0.0
 var deny_t = 0.0
 var trail = []
@@ -149,7 +148,6 @@ func _ready():
 
 func new_world():
 	level = 0
-	leap_cd = 0.0
 	ready_flash = 0.0
 	deny_t = 0.0
 	trail.clear()
@@ -391,6 +389,8 @@ func update_grace(delta):
 		cur.spin_scale = 0.0
 		if grace == 0.0:
 			ramp = 0.0
+			ready_flash = 0.45
+			sfx.play("ready")
 	elif ramp < 1.0:
 		ramp = min(1.0, ramp + delta / SPIN_RAMP_TIME)
 		cur.spin_scale = ramp * ramp * (3.0 - 2.0 * ramp)
@@ -419,11 +419,6 @@ func update_player(delta):
 	hop_buffer = max(0.0, hop_buffer - delta)
 	deny_t = max(0.0, deny_t - delta)
 	ready_flash = max(0.0, ready_flash - delta)
-	if leap_cd > 0.0 and p_state == P.GROUND:
-		leap_cd = max(0.0, leap_cd - delta)
-		if leap_cd == 0.0:
-			ready_flash = 0.45
-			sfx.play("ready")
 	match p_state:
 		P.GROUND:
 			h = 0.0
@@ -520,9 +515,8 @@ func land():
 	dust_burst(player_pos(), 6 if leaped else 3)
 	if fresh_ring:
 		fresh_ring = false
-		grace = GRACE_TIME
+		grace = SETTLE_TIME
 		cur.spin_scale = 0.0
-		leap_cd = LEAP_COOLDOWN
 		squash = 0.45
 		shake = max(shake, 1.5)
 	if hop_buffer > 0.0:
@@ -878,7 +872,7 @@ func press_hop():
 func press_leap():
 	match state:
 		St.PLAYING:
-			if leap_cd > 0.0:
+			if grace > 0.0:
 				# not charged yet: hop instead, and show it
 				deny()
 				if p_state == P.GROUND:
@@ -906,6 +900,8 @@ func start_game():
 	ring_time_max = time_for(0)
 	ring_time = ring_time_max
 	death_reason = ""
+	grace = SETTLE_TIME          # the first ring settles too, so every ring starts the same way
+	cur.spin_scale = 0.0
 	sfx.play("start")
 
 func toggle_pause():
@@ -980,8 +976,8 @@ func draw_leap_meter():
 	var p = player_pos() + Vector2(0, -PLAYER_H - 9)
 	if deny_t > 0.0:
 		p.x += sin(deny_t * 60.0) * 2.0
-	if leap_cd > 0.0:
-		var frac = 1.0 - leap_cd / LEAP_COOLDOWN
+	if grace > 0.0:
+		var frac = 1.0 - grace / SETTLE_TIME
 		var col = Color(1, 0.4, 0.45) if deny_t > 0.0 else Color(0.6, 0.95, 1.0)
 		draw_arc(p, 4.0, 0, TAU, 16, Color(1, 1, 1, 0.18), 2.0, true)
 		draw_arc(p, 4.0, TOP, TOP + TAU * frac, int(max(3, 16 * frac)), col, 2.0, true)
@@ -1134,8 +1130,6 @@ func draw_ring(r, is_cur):
 		var tc = Color(1, 0.3, 0.35).linear_interpolate(Color(col.r, col.g, col.b), clamp(frac * 2.0, 0, 1))
 		if ring_time < 2.0 and int(ring_time * 6.0) % 2 == 0:
 			tc = Color(1, 1, 1)
-		if grace > 0.0:
-			tc = Color(1, 1, 1).linear_interpolate(Color(col.r, col.g, col.b), 0.5 + 0.5 * sin(grace * 25.0))
 		tc.a = 0.85
 		if frac > 0.0:
 			draw_arc(c, R - 9.0, TOP, TOP + TAU * frac, int(max(3, 64 * frac)), tc, 2.0, true)

@@ -19,11 +19,11 @@ you can climb.
 * **Timer:** the arc inside your ring is its countdown. When it runs out the ring
   crumbles, so leap before that happens.
 * **Landing:** the next ring spins too. Time your leap so you land on solid ground.
-  Once you land, the new ring holds still for a moment and its timer is paused,
-  then it eases back up to speed.
-* **Leap cooldown:** after landing on a new ring you have to wait 1.6 seconds
-  before you can leap again. A small meter over your head fills up, and a
-  chevron pops when the leap is ready. Leaping too early just gives you a hop.
+* **Settling in:** every time you land on a new ring (and at the start), the ring
+  holds still for 1.2 seconds while a small meter over your head fills up. During
+  that time the ring's timer is paused and you can't leap yet. When the meter is
+  full, a chevron pops, the ring starts spinning and you can leap. Leaping
+  before then just gives you a hop.
 * **Coins** (gold) are worth 25 points. Some float above spikes, so you have to hop for them.
 * **Twist orbs** (purple) reverse the ring's spin.
 * **Time orbs** (green) add 3 seconds to the ring's timer.
