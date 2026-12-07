@@ -543,8 +543,8 @@ func inside_fall_time(radius):
 	return t
 
 func pick_power():
-	# shields are the rarest; float is a little rarer than the rest
-	var weights = {"slow": 3.0, "magnet": 3.0, "double": 3.0, "float": 2.0, "shield": 1.0}
+	# float and shield are a little rarer than the rest
+	var weights = {"slow": 3.0, "magnet": 3.0, "double": 3.0, "float": 2.0, "shield": 2.5}
 	var total = 0.0
 	for k in weights:
 		total += weights[k]

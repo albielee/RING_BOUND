@@ -58,7 +58,7 @@ left with a bar that drains as they run down.
 | Power-up | Looks like | Effect |
 | --- | --- | --- |
 | Slow-mo | Blue orb, hourglass | The whole world runs at half speed for 4 seconds, timer included |
-| Shield | Cyan orb, ring | Saves you once from a spike or a fall into a gap by bouncing you back up. It lasts until it's used, but it can't save you from a crumbling ring |
+| Shield | Cyan orb, ring | Saves you once from a spike, a floating spike or a fall out of the ring by bouncing you back. It lasts until it's used, but it can't save you from a crumbling ring |
 | Magnet | Red orb, U-magnet | Pulls in nearby coins on both rings for 7 seconds |
 | x2 Score | Orange orb, "x2" | Doubles every point you earn for 8 seconds |
 | Float | Lilac orb, chevrons | Gaps can't drop you for 5 seconds. You walk across them on light bridges |
