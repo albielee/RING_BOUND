@@ -22,12 +22,15 @@ you can climb.
   that switches rings just like a leap. Hop on the ceiling to skip a gap if the
   landing above doesn't look safe.
   * The inside has its own spikes from ring 2, on the floor and hanging from the
-    ceiling (each one meets you on both), and its own coins. Inside coins are a bonus and don't count towards the ring's coin share.
+    ceiling (each one meets you on both), and its own coins.
+    Inside coins count towards the ring's coins too, so "ALL COINS!" means every
+    coin, inside and out.
   * If a gap passes under you on the inside floor, you fall out of the ring and you're out.
   * If the ring runs out of time while your gravity points up (on the ceiling, or
     mid-flip towards it), you don't go down with it: you fall up into the next ring.
-  * Dropping in lands you on clear floor. On fast rings a second, narrower gap can
-    drop you near a floor gap: flip gravity mid-fall to get away from it.
+  * Dropping in usually lands you on clear floor. A gap that glows red would drop
+    you onto an inside spike or another gap right now: avoid it, or flip gravity
+    mid-fall to get away.
 * **Spikes:** touch one and you're out.
 * **Floating spikes** (red, spiky balls) hover at coin height, both above your
   ring and hanging down from the ring above. Hop or leap into one and you're out.

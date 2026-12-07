@@ -438,11 +438,21 @@ func make_ring(n, safe_local):
 			# Fast rings spin too far during the fall for two gaps to both drop you
 			# onto clear floor. Allow one narrow extra gap anyway: a drop through it
 			# can land near a floor gap, which a mid-fall gravity flip escapes.
-			var a = find_slot(occupied, hw, spacing)
-			if a != null:
-				occupied.append([a, hw])
-				r.gaps.append([a, hw])
-				placed = true
+			# It still stays out of the main gap's landing stretch, so only this
+			# narrow gap can be a dangerous drop (it then glows red).
+			for _try in range(20):
+				var a = find_slot(occupied, hw, spacing)
+				if a == null:
+					break
+				var ok = true
+				for l in lands:
+					if abs(angdiff(a, l[0])) < l[1] + hw:
+						ok = false
+				if ok:
+					occupied.append([a, hw])
+					r.gaps.append([a, hw])
+					placed = true
+					break
 		if not placed:
 			break
 	r.gaps.sort_custom(self, "_sort_first")
@@ -541,6 +551,22 @@ func inside_fall_time(radius):
 		hh += vv * dt
 		t += dt
 	return t
+
+func gap_danger(r, g):
+	# Would dropping through this gap right now land you on an inside spike or
+	# straight into another gap? (Shown as a red glow over the gap.)
+	if not r.has_meta("t_fall"):
+		r.set_meta("t_fall", inside_fall_time(r.radius))
+	var t_fall = r.get_meta("t_fall")
+	var land = g[0] + PI - r.cur_spin() * t_fall
+	var reach = g[1] + FOOT / r.radius + abs(r.cur_spin()) * 0.06
+	for sp in r.ispikes:
+		if abs(angdiff(land, sp)) < reach + SPIKE_HALF / r.radius:
+			return true
+	for g2 in r.gaps:
+		if g2 != g and abs(angdiff(land, g2[0])) < reach + g2[1]:
+			return true
+	return false
 
 func pick_power():
 	# float and shield are a little rarer than the rest
@@ -685,7 +711,7 @@ func coin_tally(r):
 	var got = 0
 	var total = 0
 	for o in r.orbs:
-		if o.kind == "coin" and o.h >= 0.0:
+		if o.kind == "coin":
 			total += 1
 			if o.taken:
 				got += 1
@@ -1330,7 +1356,7 @@ func update_player_sprite(delta):
 	if p_state == P.AIR and leaped and state == St.PLAYING:
 		trail_tick += 1
 		if trail_tick % 1 == 0:
-			trail.append({"p": player.position, "frame": player.frame, "flip": player.flip_h,
+			trail.append({"p": player.position, "g": gdir, "frame": player.frame, "flip": player.flip_h,
 				"rot": player.rotation, "sc": player.scale, "life": 1.0})
 			if trail.size() > TRAIL_LEN:
 				trail.pop_front()
@@ -1512,7 +1538,7 @@ func draw_trail():
 		var k = e.life * float(i + 1) / trail.size()
 		var sz = 1.0 + round(2.0 * k)
 		var c = Color(0.6, 0.95, 1.0, 0.25 + 0.6 * k)
-		var centre = (e.p + Vector2(0, -11)).round()
+		var centre = (e.p + Vector2(0, -11 * e.get("g", 1))).round()
 		draw_rect(Rect2(centre - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), c)
 		draw_rect(Rect2(centre + Vector2(-6, -2) - Vector2(1, 1) * 0.5, Vector2(1, 1)), Color(c.r, c.g, c.b, c.a * 0.6))
 		draw_rect(Rect2(centre + Vector2(6, 3) - Vector2(1, 1) * 0.5, Vector2(1, 1)), Color(c.r, c.g, c.b, c.a * 0.6))
@@ -1521,7 +1547,7 @@ func draw_power_auras():
 	if not player.visible or p_state == P.DEAD:
 		return
 	var t = OS.get_ticks_msec() * 0.001
-	var body = player_pos() + Vector2(0, -PLAYER_H * 0.5)
+	var body = body_pos()
 	if active.has("magnet"):
 		var mc = POWERS["magnet"].col
 		for i in range(6):
@@ -1620,6 +1646,26 @@ func draw_ring(r, is_cur):
 			draw_arc(c, R, a0 + r.phase, a1 + r.phase, pts, col, 3.0)
 			for a in [a0, a1]:
 				draw_circle(c + Vector2(cos(a + r.phase), sin(a + r.phase)) * R, 2.2, col)
+
+	# red glow over gaps that would drop you onto a spike or another gap inside
+	if k >= 1.0 and not (r == cur and inside):
+		var pulse = 0.5 + 0.5 * sin(r.t * 7.0)
+		for g in r.gaps:
+			if gap_danger(r, g):
+				# a faint red light shining down into the hole, and red ends,
+				# so it still reads as an opening and not as solid ring
+				var a0 = g[0] - g[1] + r.phase
+				var a1 = g[0] + g[1] + r.phase
+				var d0 = Vector2(cos(a0), sin(a0))
+				var d1 = Vector2(cos(a1), sin(a1))
+				var dm = Vector2(cos(g[0] + r.phase), sin(g[0] + r.phase))
+				var glow_pts = PoolVector2Array([c + d0 * (R + 6.0), c + d1 * (R + 6.0),
+					c + dm * (R - 26.0)])
+				draw_colored_polygon(glow_pts, Color(1, 0.15, 0.2, 0.12 + 0.12 * pulse))
+				var red = Color(1, 0.3, 0.35, 0.75 + 0.25 * pulse)
+				for e in [d0, d1]:
+					draw_circle(c + e * R, 3.5, Color(1, 0.15, 0.2, 0.3))
+					draw_circle(c + e * R, 2.4, red)
 
 	# spikes
 	var spike_col = Color(1, 0.33, 0.43, k)
