@@ -1308,7 +1308,7 @@ func player_pos():
 
 func update_player_sprite(delta):
 	# Procedural run cycle on top of the sprite frames: faster frames, a bounce
-	# per step, little feet, blinking and dust puffs.
+	# per step, blinking and dust puffs.
 	var feet_pos = player_pos()
 	var eff_spin = abs(cur.cur_spin())
 	var running = p_state == P.GROUND and state == St.PLAYING and eff_spin > 0.15
@@ -1376,24 +1376,6 @@ func update_player_sprite(delta):
 		# no rotation: a rotated pixel sprite smears its pixels; snap to whole pixels
 		player.rotation = 0.0
 		player.position = (feet_pos + Vector2(0, -bob * gdir)).round()
-
-func draw_feet():
-	if not player.visible or p_state == P.FALLING or p_state == P.DEAD:
-		return
-	var base = player_pos()
-	var facing = -1.0 if player.flip_h else 1.0
-	var running = p_state == P.GROUND and state == St.PLAYING and abs(cur.cur_spin()) > 0.15
-	for i in range(2):
-		var off = Vector2(-3.0 + 6.0 * i, -1.0)
-		if running:
-			var ph = run_phase + i * PI
-			off = Vector2(cos(ph) * 4.5 * facing, -max(0.0, sin(ph)) * 3.0 - 1.0)
-		elif p_state == P.AIR:
-			off = Vector2((-2.0 + 4.0 * i) * 0.8, -2.0 + (2.0 if v < 0 else 0.0))
-		off.y *= gdir
-		var p = (base + off).round()
-		draw_rect(Rect2(p + Vector2(-2, -1), Vector2(5, 3)), Color(0.086, 0.094, 0.19))
-		draw_rect(Rect2(p + Vector2(-1, 0), Vector2(3, 1)), Color(0.86, 0.89, 1.0))
 
 # ------------------------------------------------------------------ input
 
@@ -1513,7 +1495,6 @@ func _draw():
 		draw_arc(e.p, e.r, 0, TAU, 24, wc, 1.0)
 	draw_trail()
 	draw_power_auras()
-	draw_feet()
 	for e in flyers:
 		draw_circle(e.p, ORB_R * 0.8, Color(1, 0.85, 0.3))
 	for e in shards:
